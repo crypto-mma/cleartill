@@ -1,0 +1,82 @@
+name: ghcr-release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ghcr-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/crypto-mma/cleartill
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          # A tag push builds that tag. workflow_dispatch builds the requested
+          # release tag (default v1.0.0), never the branch head.
+          ref: ${{ github.event_name == 'push' && github.ref || (inputs.tag || 'v1.0.0') }}
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            version="${REF_NAME}"
+          else
+            version="${INPUT_TAG:-v1.0.0}"
+          fi
+          revision="$(git rev-parse HEAD)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "revision=${revision}" >> "$GITHUB_OUTPUT"
+          echo "Publishing ${IMAGE}:${version} from ${revision}"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+          labels: |
+            org.opencontainers.image.title=ClearTill
+            org.opencontainers.image.description=Local-privacy Pi Mainnet merchant & freelancer POS with deterministic dual payment matching and self-verifying receipts for Pi Desktop SoloHost.
+            org.opencontainers.image.source=https://github.com/crypto-mma/cleartill
+            org.opencontainers.image.url=https://github.com/crypto-mma/cleartill
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.revision=${{ steps.meta.outputs.revision }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
