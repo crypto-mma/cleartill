@@ -1,0 +1,16 @@
+.git
+.gitignore
+data
+*.db
+*.db-wal
+*.db-shm
+.env
+test
+bench
+scripts
+solohost
+README.md
+PRIVACY.md
+TERMS.md
+Makefile
+render.yaml

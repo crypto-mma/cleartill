@@ -1,0 +1,86 @@
+{
+  "version": "1.0.0",
+  "measured_at_utc": "2026-12-13T01:36:51.268Z",
+  "node_version": "v22.23.5",
+  "live_horizon_benchmark": {
+    "endpoint": "https://api.mainnet.minepi.com/payments?limit=5&order=desc",
+    "requests": 20,
+    "success_count": 20,
+    "fail_count": 0,
+    "p50_ms": 789.28,
+    "p95_ms": 869.8,
+    "min_ms": 777.35,
+    "max_ms": 1119.13,
+    "observed_unique_native_payments": 9,
+    "observed_memo_none_count": 9,
+    "observed_memo_none_pct": 100,
+    "observed_spam_memo_count": 0,
+    "observed_dust_count": 1,
+    "observed_multi_op_tx_count": 0,
+    "errors": []
+  },
+  "simulated_replay_benchmark": {
+    "mode": "SIMULATED_DETERMINISTIC_REPLAY",
+    "total_scenarios": 100,
+    "passed_scenarios": 100,
+    "accuracy_pct": 100,
+    "false_approvals": 0,
+    "false_approval_rate_pct": 0,
+    "receipts_sha256_verified": 50,
+    "p50_ms": 0.43,
+    "p95_ms": 1.31,
+    "max_ms": 14.8,
+    "categories": {
+      "1_mode_a_normal_memo": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "2_mode_b_no_memo_micro_tag": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "3_underpaid_split_topup": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "4_overpaid_change_due": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "5_multi_op_same_tx": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "6_duplicate_replay_blocked": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "7_fake_txid_blocked": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "8_expiry_plus5m_late_grace": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "9_blank_text_memo_mode_b": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      },
+      "10_dust_and_spam_quarantined": {
+        "total": 10,
+        "passed": 10,
+        "false_approvals": 0
+      }
+    }
+  }
+}

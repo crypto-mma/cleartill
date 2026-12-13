@@ -1,0 +1,17 @@
+{
+  "name": "cleartill",
+  "version": "1.0.0",
+  "description": "Goods & Services Merchant & Freelancer POS (Pi-Only Commerce) with deterministic on-chain verification and offline SHA-256 receipts",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "bench": "node bench/run-bench.mjs",
+    "lint:hygiene": "node scripts/lint-hygiene.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

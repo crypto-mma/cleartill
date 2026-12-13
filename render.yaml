@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: cleartill-preview
+    runtime: node
+    plan: free
+    buildCommand: "node --version"
+    startCommand: "node src/server.mjs"
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PREVIEW_MODE
+        value: "true"
+      - key: DATA_DIR
+        value: /tmp/cleartill-preview-data
+      - key: STORE_NAME
+        value: "Roastery Counter #1 (Preview)"
+      - key: HORIZON_SCHEME
+        value: https
+      - key: HORIZON_HOST
+        value: api.mainnet.minepi.com
+      - key: POLL_INTERVAL_SECONDS
+        value: "15"
+      - key: ORDER_TIMEOUT_MINUTES
+        value: "15"

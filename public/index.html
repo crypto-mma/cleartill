@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClearTill | Goods &amp; Services Merchant &amp; Freelancer POS (Pi-Only Commerce)</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-wrap">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+            <path d="M8 7h8"/>
+            <path d="M8 11h8"/>
+            <path d="M8 15h5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <span class="brand-name">ClearTill</span>
+            <span id="horizon-pill" class="pill">
+              <span id="horizon-dot" class="dot dot-emerald"></span>
+              <span id="horizon-pill-text" class="tabular">Horizon Ready</span>
+            </span>
+          </div>
+          <p class="brand-sub">Goods &amp; Services Merchant / Freelancer POS (Pi-Only Commerce)</p>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" aria-label="Primary Navigation">
+        <button class="nav-tab active" data-tab="counter" type="button">Counter &amp; Checkout</button>
+        <button class="nav-tab" data-tab="orders" type="button">Orders &amp; Ledger Queue</button>
+        <button class="nav-tab" data-tab="zreport" type="button">Z-Report &amp; Verify Receipt</button>
+      </nav>
+
+      <div class="header-badges">
+        <span class="pill pill-emerald hide-mobile hide-narrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+          <span>Zero-Secret Horizon</span>
+        </span>
+        <span id="mode-badge" class="pill pill-amber pill-square">SINGLE-COUNTER POS</span>
+      </div>
+    </div>
+
+    <nav class="mobile-nav" aria-label="Mobile Navigation">
+      <button class="nav-tab active" data-tab="counter" type="button">Counter</button>
+      <button class="nav-tab" data-tab="orders" type="button">Orders</button>
+      <button class="nav-tab" data-tab="zreport" type="button">Z-Report &amp; Verify</button>
+    </nav>
+  </header>
+
+  <div id="degraded-banner" class="degraded-banner hidden" role="alert">
+    <div class="degraded-banner-inner">
+      <div>
+        <strong>HORIZON DEGRADED:</strong>
+        <span id="degraded-reason">Unable to reach Pi Mainnet Horizon.</span>
+        <span id="degraded-meta" class="mono"></span>
+      </div>
+      <button id="retry-poll-btn" class="btn btn-crimson btn-sm" type="button">Retry Sync Now</button>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <!-- TAB 1: COUNTER & CHECKOUT -->
+    <section id="tab-counter" class="tab-panel">
+      <div class="counter-grid">
+        <!-- Left Column: Keypad + Quick Demo Strip + Counter Settings -->
+        <div class="stack">
+          <div class="card card-pad">
+            <div class="card-header">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="dot dot-emerald"></span>
+                <h1 id="store-name-heading" class="card-title">ClearTill Counter #1</h1>
+              </div>
+              <span id="counter-lane-tag" class="pill pill-square mono">POS-01</span>
+            </div>
+
+            <div style="margin-top:14px;">
+              <div class="section-label">Quick Item Presets</div>
+              <div class="presets-row">
+                <button class="chip-btn preset-btn" data-amount="1.50" data-note="Espresso" type="button">
+                  Espresso <span class="mono" style="color:var(--muted);">1.50 Pi</span>
+                </button>
+                <button class="chip-btn preset-btn" data-amount="2.25" data-note="Filter Coffee" type="button">
+                  Filter Coffee <span class="mono" style="color:var(--muted);">2.25 Pi</span>
+                </button>
+                <button class="chip-btn preset-btn" data-amount="25.00" data-note="Design Sprint" type="button">
+                  Design Sprint <span class="mono" style="color:var(--muted);">25.00 Pi</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="amount-screen">
+              <div class="amount-screen-top">
+                <span class="section-label">Invoice Amount</span>
+                <span class="mono" style="font-size:11px;color:var(--subtle);">Min 0.01 Pi guard</span>
+              </div>
+              <div class="amount-value-row">
+                <span id="keypad-display" class="amount-big mono">5.00</span>
+                <span class="amount-unit mono">Pi</span>
+              </div>
+            </div>
+
+            <div class="keypad-grid" aria-label="Amount Keypad">
+              <button class="keypad-btn" data-key="1" type="button">1</button>
+              <button class="keypad-btn" data-key="2" type="button">2</button>
+              <button class="keypad-btn" data-key="3" type="button">3</button>
+              <button class="keypad-btn" data-key="4" type="button">4</button>
+              <button class="keypad-btn" data-key="5" type="button">5</button>
+              <button class="keypad-btn" data-key="6" type="button">6</button>
+              <button class="keypad-btn" data-key="7" type="button">7</button>
+              <button class="keypad-btn" data-key="8" type="button">8</button>
+              <button class="keypad-btn" data-key="9" type="button">9</button>
+              <button class="keypad-btn" data-key="." type="button">.</button>
+              <button class="keypad-btn" data-key="0" type="button">0</button>
+              <div class="keypad-split">
+                <button class="keypad-btn keypad-btn-muted" data-key="backspace" aria-label="Backspace" type="button">DEL</button>
+                <button class="keypad-btn keypad-btn-muted" data-key="clear" type="button">CLR</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom:12px;">
+              <label class="sr-only" for="invoice-note">Note or Item Description</label>
+              <input id="invoice-note" class="input" type="text" maxlength="140" placeholder="Item or freelance service description...">
+            </div>
+
+            <div id="create-order-feedback" class="alert hidden" style="margin-bottom:12px;"></div>
+
+            <button id="generate-checkout-btn" class="btn btn-primary btn-full" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+                <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/>
+              </svg>
+              <span>Generate Checkout Card</span>
+            </button>
+          </div>
+
+          <!-- Quick Demo & Live Mainnet Strip (2 physically separated lanes) -->
+          <div class="demo-strip">
+            <div class="demo-box">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="pill pill-emerald pill-square">LIVE MAINNET (READ-ONLY)</span>
+              </div>
+              <p style="margin:0;font-size:12px;color:var(--muted);">
+                Queries real Pi Mainnet Horizon payments, checks memos &amp; spam flags, and builds verifiable SHA-256 receipts.
+              </p>
+              <button id="fetch-mainnet-btn" class="btn btn-emerald btn-sm btn-full" type="button">
+                <span>Fetch Latest Mainnet Payment &amp; Receipt</span>
+              </button>
+              <div id="live-mainnet-results" class="mainnet-list hidden"></div>
+            </div>
+
+            <div class="demo-box">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="pill pill-amber pill-square">SIMULATED CHECKOUT</span>
+                <button id="reset-sim-btn" class="btn btn-secondary btn-sm" type="button" style="padding:3px 8px;font-size:11px;">Reset</button>
+              </div>
+              <p style="margin:0;font-size:12px;color:var(--muted);">
+                Isolated session tables (<span class="mono">sim_*</span>). Never mixed into Live Z-Reports.
+              </p>
+              <div class="scenario-grid">
+                <button class="scenario-btn" data-scenario="memo-paid" type="button">Memo Paid</button>
+                <button class="scenario-btn" data-scenario="micro-tag" type="button">No-Memo Micro-Tag</button>
+                <button class="scenario-btn" data-scenario="underpaid-topup" type="button">Underpaid + Top-up</button>
+                <button class="scenario-btn" data-scenario="duplicate-replay" type="button">Duplicate Replay Blocked</button>
+                <button class="scenario-btn" data-scenario="fake-txid" type="button">Fake TxID Blocked</button>
+                <button class="scenario-btn" data-scenario="spam-dust" type="button">Spam/Dust Quarantined</button>
+              </div>
+              <div id="sim-feedback" class="alert hidden"></div>
+            </div>
+          </div>
+
+          <!-- Merchant / Counter Zero-Secret Settings -->
+          <details class="panel-details" id="settings-details">
+            <summary>
+              <span>Counter Settings &amp; Zero-Secret Guard</span>
+              <span id="settings-summary-addr" class="mono" style="font-size:12px;color:var(--muted);">Not configured</span>
+            </summary>
+            <div class="details-body">
+              <p style="margin:0;font-size:12px;color:var(--muted);">
+                Non-custodial read-only verification via public Horizon ledger. Enter ONLY your 56-character public <span class="mono">G...</span> address. Secret seeds (<span class="mono">S...</span>) and 24-word passphrases are blocked client-side and server-side.
+              </p>
+              <div class="field">
+                <label for="cfg-merchant-address">Merchant Public Pi Address (G...)</label>
+                <input id="cfg-merchant-address" class="input mono" type="text" autocomplete="off" spellcheck="false" placeholder="G... (56-character StrKey public key)">
+              </div>
+              <div id="zero-secret-alert" class="alert alert-crimson hidden" role="alert"></div>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="cfg-store-name">Store / Freelancer Name</label>
+                  <input id="cfg-store-name" class="input" type="text" maxlength="80" placeholder="Roastery Counter #1">
+                </div>
+                <div class="field">
+                  <label for="cfg-poll-interval">Poll Interval (seconds)</label>
+                  <input id="cfg-poll-interval" class="input mono" type="number" step="1">
+                </div>
+                <div class="field">
+                  <label for="cfg-order-timeout">Checkout Window (minutes)</label>
+                  <input id="cfg-order-timeout" class="input mono" type="number" step="1">
+                </div>
+                <div class="field" style="justify-content:flex-end;">
+                  <button id="save-settings-btn" class="btn btn-primary" type="button">Save Counter Settings</button>
+                </div>
+              </div>
+              <div id="settings-feedback" class="alert hidden"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Right Column: Focused Active Payment Slip Card -->
+        <div class="slip-column">
+          <article class="card" aria-label="Active Payment Slip">
+            <div class="slip-top">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span id="slip-order-memo" class="slip-order-id mono">#CT-READY</span>
+                  <span id="slip-lane-badge" class="pill pill-square">READY</span>
+                </div>
+                <div id="slip-store-note" style="font-size:12px;color:var(--muted);margin-top:2px;">
+                  Enter an invoice amount or trigger a scenario to create a checkout slip
+                </div>
+              </div>
+              <div id="slip-status-pill" class="pill pill-amber">
+                <span class="dot dot-amber"></span>
+                <span id="slip-status-text" class="tabular">READY AT COUNTER</span>
+              </div>
+            </div>
+
+            <div class="slip-body">
+              <div class="qr-column">
+                <div id="qr-container" class="qr-frame" aria-live="polite">
+                  <div style="width:184px;height:184px;display:flex;align-items:center;justify-content:center;color:var(--subtle);font-size:12px;text-align:center;padding:12px;">
+                    QR renders here for 56-char G... merchant address
+                  </div>
+                </div>
+                <button id="copy-address-btn" class="chip-btn mono" type="button" title="Copy 56-char G... address">
+                  <span id="slip-address-short">G... address</span>
+                  <span>Copy G...</span>
+                </button>
+                <label class="toggle-row">
+                  <input id="sep0007-toggle" type="checkbox">
+                  <span>Experimental SEP-0007 URI</span>
+                </label>
+              </div>
+
+              <div class="copy-tiles">
+                <div class="copy-tile">
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <span class="section-label">Exact Amount</span>
+                      <span id="slip-microtag-pill" class="pill pill-emerald pill-square mono">+0.0000 unique tag</span>
+                    </div>
+                    <div id="slip-exact-amount" class="copy-tile-val mono">0.0000 Pi</div>
+                    <div id="slip-paid-meta" style="font-size:12px;color:var(--muted);margin-top:4px;" class="mono"></div>
+                  </div>
+                  <button id="copy-amount-btn" class="btn btn-secondary btn-sm" type="button">Copy</button>
+                </div>
+
+                <div class="copy-tile">
+                  <div style="min-width:0;">
+                    <span class="section-label">Order Memo (Mode A)</span>
+                    <div id="slip-memo-tile" class="copy-tile-val mono">CT-READY</div>
+                    <div style="font-size:11px;color:var(--subtle);margin-top:2px;">Optional: No-memo payments still auto-match via exact 4-digit micro-tag</div>
+                  </div>
+                  <button id="copy-memo-btn" class="btn btn-secondary btn-sm" type="button">Copy</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="slip-receipt-bar" class="receipt-actions-bar hidden">
+              <div>
+                <strong style="color:var(--emerald);font-size:13px;">Verifiable SHA-256 Receipt Issued</strong>
+                <div id="slip-receipt-hash" class="mono" style="font-size:11px;color:var(--slate);word-break:break-all;"></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a id="slip-dl-html" class="btn btn-secondary btn-sm" href="#" download>HTML Receipt</a>
+                <a id="slip-dl-json" class="btn btn-secondary btn-sm" href="#" download>JSON Bundle</a>
+                <button id="slip-verify-now-btn" class="btn btn-primary btn-sm" type="button">Verify in Browser (0-Request)</button>
+              </div>
+            </div>
+
+            <div class="notice-bar">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+              <span>Pay directly from Pi Wallet (avoid CEX withdrawals; exchange fees alter exact amount)</span>
+            </div>
+
+            <hr class="thermal-divider">
+
+            <div class="matcher-strip">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <span class="section-label">Dual Deterministic Matcher Readiness</span>
+                <span id="matcher-sync-label" class="mono" style="font-size:11px;color:var(--emerald);">Integer Stroop Engine Active</span>
+              </div>
+              <div class="matcher-grid">
+                <div class="matcher-cell"><span class="dot dot-emerald"></span><span>Mode A Memo Match</span></div>
+                <div class="matcher-cell"><span class="dot dot-emerald"></span><span>Mode B Micro-Tag Lock</span></div>
+                <div class="matcher-cell"><span class="dot dot-amber"></span><span>+5m Late Review Queue</span></div>
+                <div class="matcher-cell"><span class="dot dot-slate"></span><span>Dust &amp; Spam Quarantine</span></div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ORDERS & LEDGER QUEUE -->
+    <section id="tab-orders" class="tab-panel hidden">
+      <div class="lane-bar">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <h2 class="card-title" style="font-size:18px;">Orders &amp; Reconciliation Queue</h2>
+          <div class="segmented" role="tablist" aria-label="Ledger Lane">
+            <button id="orders-lane-live" type="button" data-lane="live">Live Mainnet</button>
+            <button id="orders-lane-sim" type="button" data-lane="sim">Simulated Preview</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="poll-now-btn" class="btn btn-secondary btn-sm" type="button">Poll Horizon Now</button>
+          <button id="refresh-orders-btn" class="btn btn-secondary btn-sm" type="button">Refresh Ledger</button>
+        </div>
+      </div>
+
+      <!-- Manual TxID Verifier -->
+      <div class="card card-pad-sm" style="margin-bottom:20px;">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <label for="verify-tx-input" class="section-label" style="white-space:nowrap;">Manual TxID Check:</label>
+          <input id="verify-tx-input" class="input mono" style="flex:1;min-width:220px;" type="text" placeholder="Paste 64-char Pi Mainnet transaction hash to verify directly on Horizon...">
+          <button id="verify-tx-btn" class="btn btn-primary btn-sm" type="button">Verify TxID on Horizon</button>
+        </div>
+        <div id="verify-tx-result" class="alert hidden" style="margin-top:10px;"></div>
+      </div>
+
+      <!-- Orders Ledger Table -->
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-pad-sm" style="border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+          <h3 class="card-title">Checkout Orders</h3>
+          <span id="orders-count-pill" class="pill mono">0 orders</span>
+        </div>
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Memo / Item</th>
+                <th>Status</th>
+                <th class="num-right">Expected Pi</th>
+                <th class="num-right">Paid Pi</th>
+                <th>Txs / Mode</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="orders-tbody">
+              <tr><td colspan="6" style="color:var(--subtle);text-align:center;">No orders in this lane yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="two-col-panel">
+        <!-- Unmatched Incoming Queue -->
+        <div class="card">
+          <div class="card-pad-sm" style="border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+            <h3 class="card-title">Unmatched Incoming Queue</h3>
+            <span id="unmatched-count-pill" class="pill pill-amber mono">0 open</span>
+          </div>
+          <div id="unmatched-list" class="card-pad-sm" style="display:flex;flex-direction:column;gap:10px;">
+            <p style="margin:0;color:var(--subtle);font-size:13px;">No unmatched payments in this lane.</p>
+          </div>
+        </div>
+
+        <!-- Quarantined Dust / Spam / Blocked Events -->
+        <div class="card">
+          <div class="card-pad-sm" style="border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+            <h3 class="card-title">Quarantined Events (0 Revenue Impact)</h3>
+            <span id="quarantine-count-pill" class="pill pill-crimson mono">0 events</span>
+          </div>
+          <div id="quarantine-list" class="card-pad-sm" style="display:flex;flex-direction:column;gap:10px;">
+            <p style="margin:0;color:var(--subtle);font-size:13px;">No quarantined dust, phishing spam, or blocked replays.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Z-REPORT & OFFLINE VERIFY RECEIPT -->
+    <section id="tab-zreport" class="tab-panel hidden">
+      <div class="two-col-panel">
+        <!-- Daily Closing Z-Report -->
+        <div class="card card-pad">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Daily Closing Z-Report</h2>
+              <p style="margin:2px 0 0;font-size:12px;color:var(--muted);">Exact integer stroop totals. Live and Simulated lanes never mix.</p>
+            </div>
+            <div class="segmented">
+              <button id="zreport-lane-live" type="button" data-lane="live">Live</button>
+              <button id="zreport-lane-sim" type="button" data-lane="sim">Simulated</button>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
+            <label for="zreport-date" class="section-label">UTC Date:</label>
+            <input id="zreport-date" class="input mono" style="width:auto;" type="date">
+            <button id="refresh-zreport-btn" class="btn btn-secondary btn-sm" type="button">Load Report</button>
+            <a id="download-zreport-csv" class="btn btn-primary btn-sm" href="/api/z-report.csv" download>Download CSV</a>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="section-label">Settled Orders</div>
+              <div id="kpi-settled" class="kpi-val mono">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="section-label">Gross Pi Settled</div>
+              <div id="kpi-gross" class="kpi-val mono">0.0000 Pi</div>
+            </div>
+            <div class="kpi-card">
+              <div class="section-label">Overpaid Change Due</div>
+              <div id="kpi-change" class="kpi-val mono">0.0000 Pi</div>
+            </div>
+            <div class="kpi-card">
+              <div class="section-label">Quarantined Filtered</div>
+              <div id="kpi-quarantined" class="kpi-val mono">0</div>
+            </div>
+          </div>
+
+          <div id="zreport-breakdown" class="alert mono" style="font-size:12px;"></div>
+        </div>
+
+        <!-- 0-Request Offline WebCrypto Receipt Verifier -->
+        <div class="card card-pad">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Offline Self-Verifying Receipt Checker</h2>
+              <p style="margin:2px 0 0;font-size:12px;color:var(--muted);">
+                Computes canonical SHA-256 locally via browser WebCrypto (<span class="mono">crypto.subtle.digest</span>) with zero network requests.
+              </p>
+            </div>
+            <span class="pill pill-emerald pill-square">0-REQUEST WEBCRYPTO</span>
+          </div>
+
+          <div style="margin-top:14px;">
+            <label for="receipt-json-input" class="section-label" style="display:block;margin-bottom:6px;">Paste ClearTill Receipt JSON Bundle</label>
+            <textarea id="receipt-json-input" class="textarea" spellcheck="false" placeholder='{"payload": { ... }, "receipt_sha256": "..."}'></textarea>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+            <button id="verify-receipt-btn" class="btn btn-primary btn-sm" type="button">Verify Receipt Locally</button>
+            <button id="tamper-test-btn" class="btn btn-crimson btn-sm" type="button">Tamper 1 Byte Test</button>
+            <button id="clear-receipt-btn" class="btn btn-secondary btn-sm" type="button">Clear</button>
+          </div>
+
+          <div id="receipt-verify-output" class="hidden" style="margin-top:14px;">
+            <div id="receipt-verify-banner" class="alert"></div>
+            <div class="hash-compare">
+              <div class="hash-row">
+                <div class="section-label">Expected Receipt SHA-256</div>
+                <div id="verify-expected-hash" class="mono" style="margin-top:2px;"></div>
+              </div>
+              <div class="hash-row">
+                <div class="section-label">Computed Local SHA-256</div>
+                <div id="verify-computed-hash" class="mono" style="margin-top:2px;"></div>
+              </div>
+              <div id="verify-decoded-meta" class="hash-row"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>ClearTill v1.0.0 · Goods &amp; Services Merchant / Freelancer POS (Pi-Only Commerce) · Non-Custodial Zero-Secret Horizon Verification</span>
+      <span>Single-Counter / Solo-Operator Mobile Register (SoloHost Remote v0.6.4 Compatible)</span>
+    </div>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
