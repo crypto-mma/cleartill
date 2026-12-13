@@ -1,18 +1,46 @@
 import { laneTables } from './db.mjs';
+import { expireStaleOrders } from './matcher.mjs';
 import { formatStroopsToPi } from './stroops.mjs';
 
 function parseUtcDateRange(dateStr) {
-  const clean = typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())
-    ? dateStr.trim()
-    : new Date().toISOString().slice(0, 10);
+  let clean;
+  if (dateStr === null || dateStr === undefined || String(dateStr).trim() === '') {
+    clean = new Date().toISOString().slice(0, 10);
+  } else {
+    const raw = String(dateStr).trim();
+    const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) {
+      const err = new Error(`Invalid date format "${raw}". Expected YYYY-MM-DD.`);
+      err.statusCode = 400;
+      err.code = 'INVALID_DATE';
+      throw err;
+    }
+    const year = Number.parseInt(match[1], 10);
+    const month = Number.parseInt(match[2], 10);
+    const day = Number.parseInt(match[3], 10);
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    if (
+      Number.isNaN(dt.getTime()) ||
+      dt.getUTCFullYear() !== year ||
+      dt.getUTCMonth() !== month - 1 ||
+      dt.getUTCDate() !== day
+    ) {
+      const err = new Error(`Invalid calendar date "${raw}". Expected a real YYYY-MM-DD date.`);
+      err.statusCode = 400;
+      err.code = 'INVALID_DATE';
+      throw err;
+    }
+    clean = raw;
+  }
   const startMs = Date.parse(`${clean}T00:00:00.000Z`);
   const endMs = startMs + 24 * 60 * 60 * 1000;
   return { date: clean, startMs, endMs };
 }
 
-export function buildZReport(db, { lane = 'live', sessionId = null, date = null }) {
+export function buildZReport(db, { lane = 'live', sessionId = null, date = null, nowMs = Date.now() }) {
   const t = laneTables(lane);
   const { date: reportDate, startMs, endMs } = parseUtcDateRange(date);
+  expireStaleOrders(db, { lane, sessionId, nowMs });
 
   const orders = t.isSim
     ? db.prepare(`

@@ -29,19 +29,19 @@ fields:
     label: Local UI Port
     type: number
     required: false
-    default: 18430
+    default: "18430"
     help: Localhost port exposed for ClearTill web POS and SoloHost Remote proxy.
 
   - name: POLL_INTERVAL_SECONDS
     label: Horizon Poll Interval (seconds)
     type: number
     required: false
-    default: 15
+    default: "15"
     help: Polling frequency against Pi Mainnet Horizon (clamped between 3 and 300 seconds at runtime).
 
   - name: ORDER_TIMEOUT_MINUTES
     label: Checkout Window (minutes)
     type: number
     required: false
-    default: 15
+    default: "15"
     help: Active payment window before an order enters the +5 minute late review grace window (clamped between 1 and 120 minutes).

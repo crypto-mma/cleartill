@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
 
 import { loadConfig } from '../src/config.mjs';
 import { openDatabase } from '../src/db.mjs';
 import { HorizonClient } from '../src/horizon.mjs';
-import { verifyReceiptBundle } from '../src/receipt.mjs';
+import { buildReceiptBundle, canonicalJson, sha256Hex, verifyReceiptBundle } from '../src/receipt.mjs';
 import { createApp } from '../src/server.mjs';
 import { DEMO_MERCHANT_ADDRESS } from '../src/strkey.mjs';
 
@@ -27,48 +28,96 @@ async function startTestServer(opts = {}) {
   return { app, baseUrl: `http://127.0.0.1:${port}` };
 }
 
-test('API: /healthz, iframe-safe headers (no X-Frame-Options: DENY), and Zero-Secret Guard', async () => {
+test('API: /healthz, SoloHost CSP (P0-6), Zero-Secret Guard field modes (P0-7), and amount bounds (P0-5)', async () => {
   const { app, baseUrl } = await startTestServer({ previewMode: false });
   try {
     const res = await fetch(`${baseUrl}/healthz`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-frame-options'), null);
-    assert.ok((res.headers.get('content-security-policy') || '').includes('frame-ancestors'));
+    // P0-6: In SoloHost local mode (PREVIEW_MODE=false), omit frame-ancestors so Pi Desktop iframe works
+    assert.equal((res.headers.get('content-security-policy') || '').includes('frame-ancestors'), false);
     const body = await res.json();
     assert.equal(body.ok, true);
     assert.equal(body.version, '1.0.0');
 
-    // Reject S... secret seed
+    // Reject S... secret seed (including quoted/numbered wrappers)
     const seedRes = await fetch(`${baseUrl}/api/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ merchantAddress: 'S' + 'A'.repeat(55) })
+      body: JSON.stringify({ merchantAddress: `"S${'A'.repeat(55)}"` })
     });
     assert.equal(seedRes.status, 400);
     const seedJson = await seedRes.json();
     assert.equal(seedJson.code, 'SECRET_SEED_BLOCKED');
 
-    // Reject mnemonic passphrase in order itemNote
+    // P0-7: Reject 6-word mnemonic in strict fields (merchantAddress & verify-tx)
+    const addrMnemonicRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ merchantAddress: '1. alpha 2. bravo 3. charlie 4. delta 5. echo 6. foxtrot' })
+    });
+    assert.equal(addrMnemonicRes.status, 400);
+    assert.equal((await addrMnemonicRes.json()).code, 'MNEMONIC_BLOCKED');
+
+    const txMnemonicRes = await fetch(`${baseUrl}/api/verify-tx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ txHash: 'alpha bravo charlie delta echo foxtrot' })
+    });
+    assert.equal(txMnemonicRes.status, 400);
+    assert.equal((await txMnemonicRes.json()).code, 'MNEMONIC_BLOCKED');
+
+    // P0-7: Allow legitimate 6-word itemNote & storeName without false positive
+    const legitOrderRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lane: 'live',
+        amountPi: '2.00',
+        itemNote: 'Custom logo design for client website'
+      })
+    });
+    assert.equal(legitOrderRes.status, 201);
+    const legitOrder = await legitOrderRes.json();
+    assert.equal(legitOrder.order.itemNote, 'Custom logo design for client website');
+
+    // P0-7: Reject 12-word mnemonic passphrase in order itemNote
     const mnemonicRes = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         lane: 'live',
         amountPi: '2.00',
-        itemNote: 'alpha bravo charlie delta echo foxtrot golf hotel'
+        itemNote: 'abandon ability able about above absent absorb abstract absurd abuse access accident'
       })
     });
     assert.equal(mnemonicRes.status, 400);
     const mnemonicJson = await mnemonicRes.json();
     assert.equal(mnemonicJson.code, 'MNEMONIC_BLOCKED');
 
-    // Save valid runtime settings and verify reflected in /api/status
+    // P0-5: Reject malformed "5." and oversized amounts with HTTP 400 (never 500)
+    const badDotRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lane: 'live', amountPi: '5.', itemNote: 'Espresso' })
+    });
+    assert.equal(badDotRes.status, 400);
+
+    const hugeAmtRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lane: 'live', amountPi: '100000000001', itemNote: 'Oversized' })
+    });
+    assert.equal(hugeAmtRes.status, 400);
+    assert.equal((await hugeAmtRes.json()).code, 'MAX_ORDER_AMOUNT');
+
+    // Save valid runtime settings (including 6-word storeName) and verify reflected in /api/status
     const saveRes = await fetch(`${baseUrl}/api/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         merchantAddress: DEMO_MERCHANT_ADDRESS,
-        storeName: 'Downtown Coffee',
+        storeName: 'Custom logo design for client website',
         pollIntervalSeconds: 20,
         orderTimeoutMinutes: 10
       })
@@ -76,7 +125,7 @@ test('API: /healthz, iframe-safe headers (no X-Frame-Options: DENY), and Zero-Se
     assert.equal(saveRes.status, 200);
     await saveRes.json();
     const statusJson = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(statusJson.settings.storeName, 'Downtown Coffee');
+    assert.equal(statusJson.settings.storeName, 'Custom logo design for client website');
     assert.equal(statusJson.settings.pollIntervalSeconds, 20);
     assert.equal(statusJson.settings.orderTimeoutMinutes, 10);
   } finally {
@@ -230,6 +279,193 @@ test('API: Preview Mode session isolation, all 6 simulated scenarios, and receip
     })).json();
     assert.equal(fakeTx.verified, false);
     assert.equal(fakeTx.code, 'FAKE_TXID_BLOCKED');
+
+    // P0-6: Preview Mode includes frame-ancestors 'self' and omits X-Frame-Options
+    assert.equal(resA.headers.get('x-frame-options'), null);
+    assert.ok((resA.headers.get('content-security-policy') || '').includes("frame-ancestors 'self'"));
+
+    // P2-4: POST /api/poll-now is guarded in Preview Mode
+    const pollBlocked = await fetch(`${baseUrl}/api/poll-now`, {
+      method: 'POST',
+      headers: { Cookie: cookieA }
+    });
+    assert.equal(pollBlocked.status, 403);
+    assert.equal((await pollBlocked.json()).code, 'PREVIEW_READ_ONLY');
+
+    // P1-3: Promote SPAM_MEMO quarantined event via API in sim lane and link to an order
+    const qList = await (await fetch(`${baseUrl}/api/quarantine?lane=sim`, { headers: { Cookie: cookieA } })).json();
+    const spamEv = qList.events.find((e) => e.reason === 'SPAM_MEMO');
+    assert.ok(spamEv, 'Expected SPAM_MEMO event from spam-dust scenario');
+
+    const promoteRes = await fetch(`${baseUrl}/api/quarantine/${spamEv.id}/promote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ lane: 'sim' })
+    });
+    assert.equal(promoteRes.status, 200);
+    const promoteJson = await promoteRes.json();
+    assert.equal(promoteJson.ok, true);
+    assert.equal(promoteJson.promoted.reason, 'PROMOTED_FROM_QUARANTINE');
+
+    const newOrderRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ lane: 'sim', amountPi: '0.05', itemNote: 'Recovered item' })
+    });
+    assert.equal(newOrderRes.status, 201);
+    const { order: targetOrder } = await newOrderRes.json();
+
+    const linkRes = await fetch(`${baseUrl}/api/unmatched/${promoteJson.promoted.unmatchedId}/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ lane: 'sim', orderId: targetOrder.id })
+    });
+    assert.equal(linkRes.status, 200);
+    const linkJson = await linkRes.json();
+    assert.equal(linkJson.ok, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('API: P0-2 poll 2nd pass 0 DUPLICATE_REPLAY, P0-3 malformed Host safety, P0-4 XSS & filename sanitization, P2-1/P2-2/P2-3 routes', async () => {
+  const txHash = 'b'.repeat(64);
+  let dynamicPaymentRecord = null;
+  const mockHorizon = new HorizonClient({
+    baseUrl: 'https://api.mainnet.minepi.com',
+    fetchImpl: async (url) => {
+      if (String(url).includes('/payments?')) {
+        return new Response(JSON.stringify({
+          _embedded: {
+            records: dynamicPaymentRecord ? [dynamicPaymentRecord] : []
+          }
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        memo_type: 'text',
+        memo: dynamicPaymentRecord?.testMemo || '',
+        successful: true,
+        operation_count: 1,
+        created_at: dynamicPaymentRecord?.created_at || new Date().toISOString()
+      }), { status: 200 });
+    }
+  });
+
+  const { app, baseUrl } = await startTestServer({ previewMode: false, horizon: mockHorizon });
+  const { port } = app.server.address();
+  try {
+    // P0-2: Create order, poll once (MATCHED), poll 2nd time (ALREADY_RECORDED, 0 DUPLICATE_REPLAY)
+    const ordRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lane: 'live', amountPi: '3.00', itemNote: 'Matcha Latte' })
+    });
+    assert.equal(ordRes.status, 201);
+    const { order } = await ordRes.json();
+
+    dynamicPaymentRecord = {
+      id: '777001',
+      type: 'payment',
+      asset_type: 'native',
+      from: DEMO_MERCHANT_ADDRESS,
+      to: DEMO_MERCHANT_ADDRESS,
+      amount: order.expectedAmountPi,
+      transaction_hash: txHash,
+      transaction_successful: true,
+      created_at: new Date().toISOString(),
+      testMemo: order.orderMemo
+    };
+
+    const poll1 = await app.runPollCycle();
+    assert.equal(poll1.ok, true);
+    assert.equal(poll1.matched, 1);
+
+    const poll2 = await app.runPollCycle();
+    assert.equal(poll2.ok, true);
+    assert.equal(poll2.alreadyRecorded, 1);
+    assert.equal(poll2.duplicates, 0);
+
+    const qAfter = await (await fetch(`${baseUrl}/api/quarantine?lane=live`)).json();
+    assert.equal(qAfter.events.filter((e) => e.reason === 'DUPLICATE_REPLAY').length, 0);
+
+    // P0-3: Malformed Host header does NOT crash server
+    const rawResp = await new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port, path: '/healthz', method: 'GET', headers: { Host: 'bad:host:port' } },
+        (res) => {
+          let data = '';
+          res.on('data', (chunk) => { data += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, body: data }));
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.ok(rawResp.status === 200 || rawResp.status === 400);
+    // Server stays alive for subsequent requests
+    const aliveRes = await fetch(`${baseUrl}/healthz`);
+    assert.equal(aliveRes.status, 200);
+
+    // P0-4: Receipt HTML endpoint blocks javascript: explorer_url and sanitizes Content-Disposition filename
+    const craftedBundle = buildReceiptBundle({
+      lane: 'live',
+      order: {
+        id: 'evil"../header\r\ninject;id',
+        order_memo: 'CT-XSS1',
+        item_note: 'Test',
+        expected_amount_stroops: '10000000',
+        paid_amount_stroops: '10000000',
+        status: 'PAID',
+        merchant_address: DEMO_MERCHANT_ADDRESS,
+        store_name: 'Test Store'
+      },
+      payments: [
+        {
+          tx_hash: 'c'.repeat(64),
+          op_id: '8881',
+          amount_stroops: '10000000',
+          memo: 'CT-XSS1',
+          created_at_utc: '2026-12-13T01:00:00Z'
+        }
+      ],
+      storeName: 'Test Store',
+      merchantAddress: DEMO_MERCHANT_ADDRESS,
+      issuedAtUtc: '2026-12-13T01:00:05Z'
+    });
+    craftedBundle.payload.payments[0].explorer_url = 'javascript:alert(1)';
+    craftedBundle.receipt_sha256 = sha256Hex(canonicalJson(craftedBundle.payload));
+
+    const htmlRes = await fetch(`${baseUrl}/api/preview/live-mainnet/receipt.html`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(craftedBundle)
+    });
+    assert.equal(htmlRes.status, 200);
+    const cd = htmlRes.headers.get('content-disposition') || '';
+    assert.equal(cd, 'attachment; filename="cleartill-mainnet-receipt-evilheaderinjectid.html"');
+    const htmlBody = await htmlRes.text();
+    assert.equal(/href\s*=\s*"javascript:/i.test(htmlBody), false);
+
+    // P2-1: /privacy and /terms return HTTP 200 HTML
+    const privRes = await fetch(`${baseUrl}/privacy`);
+    assert.equal(privRes.status, 200);
+    assert.ok((privRes.headers.get('content-type') || '').includes('text/html'));
+    const termsRes = await fetch(`${baseUrl}/terms`);
+    assert.equal(termsRes.status, 200);
+    assert.ok((termsRes.headers.get('content-type') || '').includes('text/html'));
+
+    // P2-2: Path traversal rejected with 404
+    const trav1 = await fetch(`${baseUrl}/..%2fpackage.json`);
+    assert.equal(trav1.status, 404);
+    const trav2 = await fetch(`${baseUrl}/../public-secret/secret.txt`);
+    assert.equal(trav2.status, 404);
+
+    // P2-3: Invalid Z-report date returns HTTP 400
+    const badDateRes = await fetch(`${baseUrl}/api/z-report?date=2026-99-99&lane=live`);
+    assert.equal(badDateRes.status, 400);
+    assert.equal((await badDateRes.json()).code, 'INVALID_DATE');
+    const badDate2 = await fetch(`${baseUrl}/api/z-report?date=2026-02-30&lane=live`);
+    assert.equal(badDate2.status, 400);
   } finally {
     await app.close();
   }

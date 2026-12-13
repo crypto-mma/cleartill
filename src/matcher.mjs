@@ -4,6 +4,7 @@ import { normalizeMemo } from './horizon.mjs';
 import { buildReceiptBundle } from './receipt.mjs';
 import {
   DUST_MAX_STROOPS,
+  MAX_ORDER_STROOPS,
   MICRO_TAG_MAX_SLOTS,
   MICRO_TAG_MIN_SLOTS,
   MICRO_TAG_STEP_STROOPS,
@@ -77,6 +78,12 @@ export function createOrder(db, {
     const err = new Error('Minimum order amount is 0.01 Pi (100,000 stroops).');
     err.statusCode = 400;
     err.code = 'MIN_ORDER_AMOUNT';
+    throw err;
+  }
+  if (baseStroops > MAX_ORDER_STROOPS) {
+    const err = new Error('Maximum order amount is 100,000,000,000 Pi.');
+    err.statusCode = 400;
+    err.code = 'MAX_ORDER_AMOUNT';
     throw err;
   }
 
@@ -397,7 +404,7 @@ function finalizeOrderTotals(db, { lane, sessionId, orderId, matchMode, forceLat
   };
 }
 
-export function reconcilePayment(db, { lane = 'live', sessionId = null, payment, nowMs = Date.now() }) {
+export function reconcilePayment(db, { lane = 'live', sessionId = null, payment, nowMs = Date.now(), source = 'direct', targetOrderId = null }) {
   const t = laneTables(lane);
   if (t.isSim && !sessionId) {
     throw new Error('sessionId is required for simulated payment reconciliation');
@@ -413,13 +420,15 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
     txHash: String(payment.txHash),
     opId: String(payment.opId),
     fromAddress: String(payment.fromAddress || ''),
-    toAddress: String(payment.toAddress || ''),
+    toAddress: String(payment.toAddress || '').trim(),
     amountStroops,
     memoType: normalizedMemo.memoType,
     memo: normalizedMemo.memo,
     createdAtUtc,
     createdAtMs
   };
+  const cleanToUpper = cleanPayment.toAddress.toUpperCase();
+  const memoUpper = cleanPayment.memo.trim().toUpperCase();
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -431,14 +440,57 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
           .get(cleanPayment.txHash, cleanPayment.opId);
 
     if (existingPayment) {
-      recordQuarantine(db, t, sessionId, cleanPayment, 'DUPLICATE_REPLAY', nowMs);
+      // Poller re-observing an already-recorded on-chain payment is idempotent (never a replay attack)
+      if (source === 'poll') {
+        db.exec('COMMIT');
+        return {
+          action: 'ALREADY_RECORDED',
+          duplicate: false,
+          existingOrderId: existingPayment.order_id,
+          txHash: cleanPayment.txHash,
+          opId: cleanPayment.opId
+        };
+      }
+
+      const existingOrder = t.isSim
+        ? db.prepare('SELECT id, order_memo FROM sim_orders WHERE session_id = ? AND id = ?')
+            .get(sessionId, existingPayment.order_id)
+        : db.prepare('SELECT id, order_memo FROM orders WHERE id = ?')
+            .get(existingPayment.order_id);
+
+      const targetsDifferentOrder = Boolean(
+        (targetOrderId && targetOrderId !== existingPayment.order_id) ||
+        (memoUpper && existingOrder && memoUpper !== String(existingOrder.order_memo || '').toUpperCase())
+      );
+
+      if (targetsDifferentOrder) {
+        recordQuarantine(db, t, sessionId, cleanPayment, 'DUPLICATE_REPLAY', nowMs);
+      }
+
       db.exec('COMMIT');
       return {
         action: 'DUPLICATE_REPLAY_BLOCKED',
         duplicate: true,
+        quarantined: targetsDifferentOrder,
         existingOrderId: existingPayment.order_id,
         txHash: cleanPayment.txHash,
         opId: cleanPayment.opId
+      };
+    }
+
+    // Check if already in unmatched_events (checked before quarantine so promoted events stay in unmatched queue)
+    const existingUnmatched = t.isSim
+      ? db.prepare('SELECT id, status FROM sim_unmatched_events WHERE session_id = ? AND tx_hash = ? AND op_id = ?')
+          .get(sessionId, cleanPayment.txHash, cleanPayment.opId)
+      : db.prepare('SELECT id, status FROM unmatched_events WHERE tx_hash = ? AND op_id = ?')
+          .get(cleanPayment.txHash, cleanPayment.opId);
+
+    if (existingUnmatched) {
+      db.exec('COMMIT');
+      return {
+        action: 'ALREADY_UNMATCHED',
+        unmatchedId: existingUnmatched.id,
+        status: existingUnmatched.status
       };
     }
 
@@ -452,22 +504,6 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
         reason: quarantineReason,
         txHash: cleanPayment.txHash,
         opId: cleanPayment.opId
-      };
-    }
-
-    // Check if already in unmatched_events
-    const existingUnmatched = t.isSim
-      ? db.prepare('SELECT id, status FROM sim_unmatched_events WHERE session_id = ? AND tx_hash = ? AND op_id = ?')
-          .get(sessionId, cleanPayment.txHash, cleanPayment.opId)
-      : db.prepare('SELECT id, status FROM unmatched_events WHERE tx_hash = ? AND op_id = ?')
-          .get(cleanPayment.txHash, cleanPayment.opId);
-
-    if (existingUnmatched) {
-      db.exec('COMMIT');
-      return {
-        action: 'ALREADY_UNMATCHED',
-        unmatchedId: existingUnmatched.id,
-        status: existingUnmatched.status
       };
     }
 
@@ -519,7 +555,6 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
     };
 
     // 3. Mode A: Exact case-insensitive CT-XXXX order memo match
-    const memoUpper = cleanPayment.memo.trim().toUpperCase();
     if (memoUpper) {
       const memoOrder = t.isSim
         ? db.prepare('SELECT * FROM sim_orders WHERE session_id = ? AND UPPER(order_memo) = ? ORDER BY created_at_ms DESC LIMIT 1')
@@ -528,6 +563,13 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
             .get(memoUpper);
 
       if (memoOrder) {
+        // Explicit recipient enforcement: payment destination must match the order's merchant_address
+        if (!cleanToUpper || cleanToUpper !== String(memoOrder.merchant_address || '').trim().toUpperCase()) {
+          recordUnmatched(db, t, sessionId, cleanPayment, 'RECIPIENT_MISMATCH', nowMs);
+          db.exec('COMMIT');
+          return { action: 'UNMATCHED', reason: 'RECIPIENT_MISMATCH' };
+        }
+
         // Lower time bound check (blocks historical txs prior to order creation - 10s)
         if (cleanPayment.createdAtMs < memoOrder.created_at_ms - LOWER_BOUND_TOLERANCE_MS) {
           recordUnmatched(db, t, sessionId, cleanPayment, 'HISTORICAL_TX_BEFORE_ORDER', nowMs);
@@ -580,23 +622,30 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
       return { action: 'UNMATCHED', reason: 'UNRECOGNIZED_MEMO' };
     }
 
-    // 4. Mode B: No memo (or normalized blank text memo "") -> ONLY exact expected_amount_stroops match
-    const exactCandidates = t.isSim
-      ? db.prepare(`
-          SELECT * FROM sim_orders
-          WHERE session_id = ?
-            AND status = 'PENDING'
-            AND expected_amount_stroops = ?
-            AND ? >= (created_at_ms - ?)
-            AND ? <= late_grace_until_ms
-        `).all(sessionId, cleanPayment.amountStroops.toString(), cleanPayment.createdAtMs, LOWER_BOUND_TOLERANCE_MS, cleanPayment.createdAtMs)
-      : db.prepare(`
-          SELECT * FROM orders
-          WHERE status = 'PENDING'
-            AND expected_amount_stroops = ?
-            AND ? >= (created_at_ms - ?)
-            AND ? <= late_grace_until_ms
-        `).all(cleanPayment.amountStroops.toString(), cleanPayment.createdAtMs, LOWER_BOUND_TOLERANCE_MS, cleanPayment.createdAtMs);
+    // 4. Mode B: No memo (or normalized blank text memo "") -> ONLY exact expected_amount_stroops + merchant match
+    // Includes EXPIRED orders with paid_amount_stroops='0' so on-time/grace payments recover cleanly after outages
+    const exactCandidates = cleanToUpper
+      ? (t.isSim
+        ? db.prepare(`
+            SELECT * FROM sim_orders
+            WHERE session_id = ?
+              AND status IN ('PENDING', 'EXPIRED')
+              AND paid_amount_stroops = '0'
+              AND UPPER(merchant_address) = ?
+              AND expected_amount_stroops = ?
+              AND ? >= (created_at_ms - ?)
+              AND ? <= late_grace_until_ms
+          `).all(sessionId, cleanToUpper, cleanPayment.amountStroops.toString(), cleanPayment.createdAtMs, LOWER_BOUND_TOLERANCE_MS, cleanPayment.createdAtMs)
+        : db.prepare(`
+            SELECT * FROM orders
+            WHERE status IN ('PENDING', 'EXPIRED')
+              AND paid_amount_stroops = '0'
+              AND UPPER(merchant_address) = ?
+              AND expected_amount_stroops = ?
+              AND ? >= (created_at_ms - ?)
+              AND ? <= late_grace_until_ms
+          `).all(cleanToUpper, cleanPayment.amountStroops.toString(), cleanPayment.createdAtMs, LOWER_BOUND_TOLERANCE_MS, cleanPayment.createdAtMs))
+      : [];
 
     if (exactCandidates.length === 1) {
       const order = exactCandidates[0];
@@ -629,6 +678,29 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
     }
 
     // Determine exact reason for unmatched Mode B payment
+    const wrongRecipientMatch = t.isSim
+      ? db.prepare(`
+          SELECT id FROM sim_orders
+          WHERE session_id = ?
+            AND status IN ('PENDING', 'EXPIRED')
+            AND paid_amount_stroops = '0'
+            AND expected_amount_stroops = ?
+            AND UPPER(merchant_address) != ?
+            AND ? >= (created_at_ms - ?)
+            AND ? <= late_grace_until_ms
+          LIMIT 1
+        `).get(sessionId, cleanPayment.amountStroops.toString(), cleanToUpper, cleanPayment.createdAtMs, LOWER_BOUND_TOLERANCE_MS, cleanPayment.createdAtMs)
+      : db.prepare(`
+          SELECT id FROM orders
+          WHERE status IN ('PENDING', 'EXPIRED')
+            AND paid_amount_stroops = '0'
+            AND expected_amount_stroops = ?
+            AND UPPER(merchant_address) != ?
+            AND ? >= (created_at_ms - ?)
+            AND ? <= late_grace_until_ms
+          LIMIT 1
+        `).get(cleanPayment.amountStroops.toString(), cleanToUpper, cleanPayment.createdAtMs, LOWER_BOUND_TOLERANCE_MS, cleanPayment.createdAtMs);
+
     const expiredMatch = t.isSim
       ? db.prepare(`
           SELECT id FROM sim_orders
@@ -643,9 +715,11 @@ export function reconcilePayment(db, { lane = 'live', sessionId = null, payment,
 
     const reason = exactCandidates.length > 1
       ? 'AMBIGUOUS_MATCH'
-      : expiredMatch
-        ? 'EXPIRED_WINDOW'
-        : 'NO_EXACT_MATCH';
+      : wrongRecipientMatch
+        ? 'RECIPIENT_MISMATCH'
+        : expiredMatch
+          ? 'EXPIRED_WINDOW'
+          : 'NO_EXACT_MATCH';
 
     recordUnmatched(db, t, sessionId, cleanPayment, reason, nowMs);
     db.exec('COMMIT');
@@ -718,6 +792,7 @@ export function cancelOrder(db, { lane = 'live', sessionId = null, orderId }) {
 
 export function linkUnmatchedToOrder(db, { lane = 'live', sessionId = null, unmatchedId, orderId, nowMs = Date.now() }) {
   const t = laneTables(lane);
+  let committed = false;
   db.exec('BEGIN IMMEDIATE');
   try {
     const ev = t.isSim
@@ -735,6 +810,38 @@ export function linkUnmatchedToOrder(db, { lane = 'live', sessionId = null, unma
     if (!order) {
       const err = new Error('Target order not found');
       err.statusCode = 404;
+      throw err;
+    }
+
+    if (ev.to_address && ev.to_address.trim().toUpperCase() !== String(order.merchant_address || '').trim().toUpperCase()) {
+      const err = new Error('Payment destination address does not match order merchant address.');
+      err.statusCode = 409;
+      err.code = 'RECIPIENT_MISMATCH';
+      throw err;
+    }
+
+    const alreadyBound = t.isSim
+      ? db.prepare('SELECT id, order_id FROM sim_order_payments WHERE session_id = ? AND tx_hash = ? AND op_id = ?')
+          .get(sessionId, ev.tx_hash, ev.op_id)
+      : db.prepare('SELECT id, order_id FROM order_payments WHERE tx_hash = ? AND op_id = ?')
+          .get(ev.tx_hash, ev.op_id);
+    if (alreadyBound) {
+      recordQuarantine(db, t, sessionId, {
+        txHash: ev.tx_hash,
+        opId: ev.op_id,
+        fromAddress: ev.from_address,
+        toAddress: ev.to_address,
+        amountStroops: BigInt(ev.amount_stroops),
+        memoType: ev.memo_type,
+        memo: ev.memo,
+        createdAtUtc: ev.created_at_utc,
+        createdAtMs: ev.created_at_ms
+      }, 'DUPLICATE_REPLAY', nowMs);
+      db.exec('COMMIT');
+      committed = true;
+      const err = new Error('This payment operation is already bound to another order.');
+      err.statusCode = 409;
+      err.code = 'DUPLICATE_REPLAY_BLOCKED';
       throw err;
     }
 
@@ -775,9 +882,12 @@ export function linkUnmatchedToOrder(db, { lane = 'live', sessionId = null, unma
       nowMs
     });
     db.exec('COMMIT');
+    committed = true;
     return summary;
   } catch (err) {
-    db.exec('ROLLBACK');
+    if (!committed) {
+      db.exec('ROLLBACK');
+    }
     throw err;
   }
 }
@@ -797,6 +907,94 @@ export function resolveUnmatchedEvent(db, { lane = 'live', sessionId = null, unm
     throw err;
   }
   return { id: unmatchedId, status: nextStatus, resolutionNote: cleanNote };
+}
+
+export function promoteQuarantinedEvent(db, { lane = 'live', sessionId = null, quarantineId, nowMs = Date.now() }) {
+  const t = laneTables(lane);
+  if (t.isSim && !sessionId) {
+    throw new Error('sessionId is required for simulated quarantine promotion');
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const ev = t.isSim
+      ? db.prepare('SELECT * FROM sim_quarantined_events WHERE session_id = ? AND id = ?').get(sessionId, quarantineId)
+      : db.prepare('SELECT * FROM quarantined_events WHERE id = ?').get(quarantineId);
+    if (!ev) {
+      const err = new Error('Quarantined event not found');
+      err.statusCode = 404;
+      err.code = 'QUARANTINE_NOT_FOUND';
+      throw err;
+    }
+
+    if (ev.reason === 'DUPLICATE_REPLAY' || ev.reason === 'FAKE_TXID') {
+      const err = new Error(`Quarantined events with reason ${ev.reason} cannot be promoted to the unmatched queue.`);
+      err.statusCode = 409;
+      err.code = 'QUARANTINE_NOT_PROMOTABLE';
+      throw err;
+    }
+
+    if (toStroopsBigInt(ev.amount_stroops) <= 0n) {
+      const err = new Error('Zero-amount quarantined events cannot be promoted.');
+      err.statusCode = 409;
+      err.code = 'QUARANTINE_NOT_PROMOTABLE';
+      throw err;
+    }
+
+    const alreadyBound = t.isSim
+      ? db.prepare('SELECT id, order_id FROM sim_order_payments WHERE session_id = ? AND tx_hash = ? AND op_id = ?')
+          .get(sessionId, ev.tx_hash, ev.op_id)
+      : db.prepare('SELECT id, order_id FROM order_payments WHERE tx_hash = ? AND op_id = ?')
+          .get(ev.tx_hash, ev.op_id);
+    if (alreadyBound) {
+      const err = new Error('This payment operation is already bound to an order and cannot be promoted.');
+      err.statusCode = 409;
+      err.code = 'PAYMENT_ALREADY_BOUND';
+      throw err;
+    }
+
+    const payment = {
+      txHash: ev.tx_hash,
+      opId: ev.op_id,
+      fromAddress: ev.from_address,
+      toAddress: ev.to_address,
+      amountStroops: BigInt(ev.amount_stroops),
+      memoType: ev.memo_type,
+      memo: ev.memo,
+      createdAtUtc: ev.created_at_utc,
+      createdAtMs: ev.created_at_ms
+    };
+
+    recordUnmatched(db, t, sessionId, payment, 'PROMOTED_FROM_QUARANTINE', nowMs);
+
+    const unmatchedRow = t.isSim
+      ? db.prepare('SELECT * FROM sim_unmatched_events WHERE session_id = ? AND tx_hash = ? AND op_id = ?')
+          .get(sessionId, ev.tx_hash, ev.op_id)
+      : db.prepare('SELECT * FROM unmatched_events WHERE tx_hash = ? AND op_id = ?')
+          .get(ev.tx_hash, ev.op_id);
+
+    if (t.isSim) {
+      db.prepare('DELETE FROM sim_quarantined_events WHERE session_id = ? AND id = ?').run(sessionId, quarantineId);
+    } else {
+      db.prepare('DELETE FROM quarantined_events WHERE id = ?').run(quarantineId);
+    }
+
+    db.exec('COMMIT');
+    return {
+      quarantineId,
+      unmatchedId: unmatchedRow.id,
+      txHash: unmatchedRow.tx_hash,
+      opId: unmatchedRow.op_id,
+      amountStroops: unmatchedRow.amount_stroops,
+      amountPi: formatStroopsToPi(unmatchedRow.amount_stroops, { minDecimals: 4 }),
+      memo: unmatchedRow.memo,
+      reason: unmatchedRow.reason,
+      status: unmatchedRow.status
+    };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 export function recordFakeTxQuarantine(db, { lane = 'live', sessionId = null, txHash, nowMs = Date.now() }) {

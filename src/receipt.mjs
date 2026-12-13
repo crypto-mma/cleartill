@@ -25,6 +25,8 @@ export function sha256Hex(text) {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+const STRICT_TX_HASH_REGEX = /^[0-9a-fA-F]{64}$/;
+
 export function explorerTxUrl(txHash) {
   return `https://blockexplorer.minepi.com/mainnet/transactions/${encodeURIComponent(txHash)}`;
 }
@@ -115,10 +117,13 @@ export function renderReceiptHtml(bundle) {
 
   const paymentRows = (payload.payments || [])
     .map((p) => {
-      const safeHash = escapeHtml(p.tx_hash);
-      const shortHash = p.tx_hash.length > 20 ? `${p.tx_hash.slice(0, 12)}...${p.tx_hash.slice(-8)}` : p.tx_hash;
+      const rawHash = typeof p.tx_hash === 'string' ? p.tx_hash.trim() : '';
+      const shortHash = rawHash.length > 20 ? `${rawHash.slice(0, 12)}...${rawHash.slice(-8)}` : rawHash;
+      const hashCell = STRICT_TX_HASH_REGEX.test(rawHash)
+        ? `<a href="${escapeHtml(explorerTxUrl(rawHash))}" target="_blank" rel="noopener noreferrer">${escapeHtml(shortHash)}</a>`
+        : `<span>${escapeHtml(shortHash || 'invalid')}</span>`;
       return `<tr>
-        <td class="mono"><a href="${escapeHtml(p.explorer_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(shortHash)}</a></td>
+        <td class="mono">${hashCell}</td>
         <td class="mono">${escapeHtml(p.op_id)}</td>
         <td class="mono">${escapeHtml(p.created_at_utc)}</td>
         <td class="mono right">${escapeHtml(p.amount_pi)} Pi</td>

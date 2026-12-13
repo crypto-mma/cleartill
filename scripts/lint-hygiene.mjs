@@ -106,7 +106,45 @@ function checkSolohostStaticRules(violations) {
         violations.push(`solohost/config_options.yml: forbidden key "${forbiddenKey}:" detected`);
       }
     }
+    const cfgLines = cfg.split(/\r?\n/);
+    cfgLines.forEach((line, idx) => {
+      const m = line.match(/^\s*default\s*:\s*(.+?)\s*$/);
+      if (m && /^-?\d+(?:\.\d+)?$/.test(m[1])) {
+        violations.push(
+          `solohost/config_options.yml:${idx + 1}: bare numeric default (${m[1]}) must be a quoted string (default: "${m[1]}")`
+        );
+      }
+    });
   }
+}
+
+function checkReadmeLineLinks(violations) {
+  const readmePath = path.join(ROOT, 'README.md');
+  if (!fs.existsSync(readmePath)) return;
+  const content = fs.readFileSync(readmePath, 'utf8');
+  const lines = content.split(/\r?\n/);
+  const linkRe = /\]\(([^)#\s]+)#L(\d+)(?:-L(\d+))?\)/g;
+
+  lines.forEach((line, idx) => {
+    let match;
+    while ((match = linkRe.exec(line)) !== null) {
+      const targetRel = match[1];
+      if (/^https?:\/\//i.test(targetRel)) continue;
+      const startLine = Number.parseInt(match[2], 10);
+      const endLine = match[3] ? Number.parseInt(match[3], 10) : startLine;
+      const targetAbs = path.resolve(ROOT, targetRel);
+      if (!fs.existsSync(targetAbs) || fs.statSync(targetAbs).isDirectory()) {
+        violations.push(`README.md:${idx + 1}: broken line link target "${targetRel}"`);
+        continue;
+      }
+      const totalLines = fs.readFileSync(targetAbs, 'utf8').split(/\r?\n/).length;
+      if (startLine < 1 || endLine < startLine || endLine > totalLines) {
+        violations.push(
+          `README.md:${idx + 1}: invalid line range ${targetRel}#L${startLine}${match[3] ? `-L${endLine}` : ''} (file has ${totalLines} lines)`
+        );
+      }
+    }
+  });
 }
 
 function checkGitHistory(violations) {
@@ -187,6 +225,7 @@ function main() {
 
   checkPackageZeroDeps(violations);
   checkSolohostStaticRules(violations);
+  checkReadmeLineLinks(violations);
   checkGitHistory(violations);
 
   if (violations.length > 0) {

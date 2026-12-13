@@ -86,16 +86,27 @@ export function isValidStrKey(str, expectedVersionByte) {
   return expectedCrc === actualCrc;
 }
 
-export function detectSecretInput(rawInput) {
+const EMBEDDED_SECRET_SEED_REGEX = /(?:^|[^A-Z2-7])(S[A-Z2-7]{55})(?:[^A-Z2-7]|$)/i;
+const NUMBERED_WORD_ITEM_REGEX = /(?:^|[\s,;]+)\d{1,2}[.):\-]\s*([a-z]{3,12})(?=$|[\s,;.)\]"'])/gi;
+
+export function detectSecretInput(rawInput, { mode = 'strict' } = {}) {
   if (typeof rawInput !== 'string') return { blocked: false };
   const trimmed = rawInput.trim();
   if (!trimmed) return { blocked: false };
 
-  // Detect Stellar/Pi secret seed (S... 56 chars) anywhere inside input
-  const tokens = trimmed.split(/\s+/);
-  for (const token of tokens) {
-    const upper = token.toUpperCase();
-    if (/^S[A-Z2-7]{55}$/.test(upper) || isValidStrKey(upper, VERSION_BYTE_ED25519_SECRET_SEED)) {
+  // Detect Stellar/Pi secret seed (S... 56 chars) anywhere inside input, including quoted or numbered wrappers
+  if (EMBEDDED_SECRET_SEED_REGEX.test(trimmed)) {
+    return {
+      blocked: true,
+      code: 'SECRET_SEED_BLOCKED',
+      message: 'Zero-Secret Guard: Secret seeds (S...) are strictly rejected. ClearTill only uses public G... receiving addresses.'
+    };
+  }
+
+  const rawTokens = trimmed.split(/\s+/);
+  for (const token of rawTokens) {
+    const cleaned = token.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/gi, '').toUpperCase();
+    if (/^S[A-Z2-7]{55}$/.test(cleaned) || isValidStrKey(cleaned, VERSION_BYTE_ED25519_SECRET_SEED)) {
       return {
         blocked: true,
         code: 'SECRET_SEED_BLOCKED',
@@ -104,10 +115,28 @@ export function detectSecretInput(rawInput) {
     }
   }
 
-  // Detect BIP39-style mnemonic passphrases (6+ alphabetic words, e.g. 12 or 24 words)
-  if (tokens.length >= 6) {
-    const alphaWords = tokens.filter((w) => /^[a-z]{3,12}$/i.test(w));
-    if (alphaWords.length >= 6 && alphaWords.length === tokens.length) {
+  // Mnemonic passphrase detection separated by field type:
+  // - strict (address / txid / verification): >= 6 words or >= 6 numbered words
+  // - text (itemNote / storeName): >= 12 words so normal multi-word notes are allowed
+  const minWords = mode === 'text' ? 12 : 6;
+  const numberedMatches = [...trimmed.matchAll(NUMBERED_WORD_ITEM_REGEX)];
+  if (numberedMatches.length >= minWords) {
+    return {
+      blocked: true,
+      code: 'MNEMONIC_BLOCKED',
+      message: 'Zero-Secret Guard: Recovery passphrases are strictly rejected. Never enter a 12-word or 24-word passphrase.'
+    };
+  }
+
+  const withoutListNumbers = trimmed.replace(/(?:^|[\s,;]+)\d{1,2}[.):\-]\s*/g, ' ').trim();
+  const normalizedTokens = withoutListNumbers
+    .split(/[\s,;]+/)
+    .map((w) => w.replace(/^['"(\[]+|['")\],.!?;:]+$/g, ''))
+    .filter(Boolean);
+
+  if (normalizedTokens.length >= minWords) {
+    const alphaWords = normalizedTokens.filter((w) => /^[a-z]{3,12}$/i.test(w));
+    if (alphaWords.length >= minWords && alphaWords.length === normalizedTokens.length) {
       return {
         blocked: true,
         code: 'MNEMONIC_BLOCKED',

@@ -8,8 +8,8 @@ make bench
 
 The harness executes two strictly separated measurements and writes machine-readable JSON to `bench/results.json` plus a Markdown report to `bench/baseline.md`:
 
-1. **Live Pi Mainnet Horizon Benchmark (`n=20`, Read-Only):**
-   Queries `https://api.mainnet.minepi.com/payments?limit=5&order=desc` and resolves `/transactions/{hash}` memos without cache reuse across iterations. Records real `p50_ms`, `p95_ms`, success/failure counts, observed `memo_type: none` percentage, phishing spam memo count, dust payment count (`<= 0.001 Pi`), and multi-operation transaction count.
+1. **Live Pi Mainnet Payment Census (`n >= 1,000`, Paginated Read-Only):**
+   Walks `https://api.mainnet.minepi.com/payments?order=desc&limit=200&join=transactions` with Horizon cursor pagination until at least 1,000 unique native payments are collected. Records exact start/end ledger numbers, UTC start/end timestamps, memo-present vs no-memo counts and ratios, dust count (`<= 0.001 Pi`), phishing spam memo count, multi-operation transaction count, and per-page fetch latency (`p50_ms`, `p95_ms`, min/max).
 2. **Deterministic Checkout Replay (`n=100`, `SIMULATED`):**
    Replays 100 scenarios across all 10 checkout edge-case categories in isolated SQLite `sim_*` tables:
    - Mode A exact memo match

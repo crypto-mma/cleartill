@@ -93,16 +93,37 @@
   }
 
   // --- Client-Side Zero-Secret Guard ---
-  function detectClientSecret(raw) {
+  const EMBEDDED_SECRET_SEED_RE = /(?:^|[^A-Z2-7])(S[A-Z2-7]{55})(?:[^A-Z2-7]|$)/i;
+  const NUMBERED_WORD_ITEM_RE = /(?:^|[\s,;]+)\d{1,2}[.):\-]\s*([a-z]{3,12})(?=$|[\s,;.)\]"'])/gi;
+
+  function detectClientSecret(raw, mode = 'strict') {
     const trimmed = String(raw || '').trim();
     if (!trimmed) return null;
-    const tokens = trimmed.split(/\s+/);
-    for (const token of tokens) {
-      if (/^S[A-Z2-7]{55}$/i.test(token)) {
+
+    // Match secret seeds anywhere inside input (including quoted, numbered, or embedded)
+    if (EMBEDDED_SECRET_SEED_RE.test(trimmed)) {
+      return 'Zero-Secret Guard: Secret seeds (S...) are strictly blocked. ClearTill only uses public G... receiving addresses.';
+    }
+    const rawTokens = trimmed.split(/\s+/);
+    for (const token of rawTokens) {
+      const cleaned = token.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/gi, '');
+      if (/^S[A-Z2-7]{55}$/i.test(cleaned)) {
         return 'Zero-Secret Guard: Secret seeds (S...) are strictly blocked. ClearTill only uses public G... receiving addresses.';
       }
     }
-    if (tokens.length >= 6 && tokens.every((w) => /^[a-z]{3,12}$/i.test(w))) {
+
+    // Separate mnemonic threshold by field type: strict >= 6 words, normal text >= 12 words
+    const minWords = mode === 'text' ? 12 : 6;
+    const numberedMatches = Array.from(trimmed.matchAll(NUMBERED_WORD_ITEM_RE));
+    if (numberedMatches.length >= minWords) {
+      return 'Zero-Secret Guard: Recovery passphrases are strictly blocked. Never enter a 12-word or 24-word passphrase.';
+    }
+    const withoutNumbers = trimmed.replace(/(?:^|[\s,;]+)\d{1,2}[.):\-]\s*/g, ' ').trim();
+    const cleanedTokens = withoutNumbers
+      .split(/[\s,;]+/)
+      .map((w) => w.replace(/^['"(\[]+|['")\],.!?;:]+$/g, ''))
+      .filter(Boolean);
+    if (cleanedTokens.length >= minWords && cleanedTokens.every((w) => /^[a-z]{3,12}$/i.test(w))) {
       return 'Zero-Secret Guard: Recovery passphrases are strictly blocked. Never enter a 12-word or 24-word passphrase.';
     }
     return null;
@@ -256,6 +277,10 @@
       if (state.previewMode) {
         $('save-settings-btn').disabled = true;
         $('save-settings-btn').textContent = 'Locked in Preview Mode';
+        if ($('poll-now-btn')) {
+          $('poll-now-btn').disabled = true;
+          $('poll-now-btn').title = 'Live background polling is disabled in Preview Mode';
+        }
       }
     } catch {
       // Ignore transient network errors during background refresh
@@ -389,7 +414,7 @@
     const amountPi = state.keypadInput.trim();
     const itemNote = $('invoice-note').value.trim();
 
-    const secretErr = detectClientSecret(itemNote);
+    const secretErr = detectClientSecret(itemNote, 'text');
     if (secretErr) {
       showAlert(feedback, secretErr, 'crimson');
       return;
@@ -549,7 +574,8 @@
     $(id).addEventListener('input', (e) => {
       e.target.dataset.dirty = '1';
       if (id === 'cfg-merchant-address' || id === 'cfg-store-name') {
-        const msg = detectClientSecret(e.target.value);
+        const mode = id === 'cfg-store-name' ? 'text' : 'strict';
+        const msg = detectClientSecret(e.target.value, mode);
         if (msg) {
           showAlert($('zero-secret-alert'), msg, 'crimson');
           $('save-settings-btn').disabled = true;
@@ -569,7 +595,7 @@
     const pollIntervalSeconds = Number.parseInt($('cfg-poll-interval').value, 10);
     const orderTimeoutMinutes = Number.parseInt($('cfg-order-timeout').value, 10);
 
-    const secretErr = detectClientSecret(merchantAddress) || detectClientSecret(storeName);
+    const secretErr = detectClientSecret(merchantAddress, 'strict') || detectClientSecret(storeName, 'text');
     if (secretErr) {
       showAlert($('zero-secret-alert'), secretErr, 'crimson');
       return;
@@ -749,7 +775,14 @@
     if (quarantined.length === 0) {
       quarantineEl.innerHTML = '<p style="margin:0;color:var(--subtle);font-size:13px;">No quarantined dust, phishing spam, or blocked replays.</p>';
     } else {
-      quarantineEl.innerHTML = quarantined.map((q) => `
+      quarantineEl.innerHTML = quarantined.map((q) => {
+        const canPromote = q.reason !== 'DUPLICATE_REPLAY' && q.reason !== 'FAKE_TXID' && BigInt(q.amountStroops || '0') > 0n;
+        const actionHtml = canPromote
+          ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+              <button class="btn btn-secondary btn-sm quar-promote-btn" data-id="${q.id}" type="button">Move to Unmatched Queue</button>
+            </div>`
+          : '';
+        return `
         <div class="mainnet-item">
           <div class="mainnet-item-top">
             <span class="mono" style="font-weight:600;">${escapeHtml(q.amountPi)} Pi</span>
@@ -758,17 +791,57 @@
           <div class="mono" style="font-size:11px;color:var(--muted);">
             Tx: ${escapeHtml(q.txHash.slice(0, 16))}... · Memo: ${escapeHtml(q.memo || '(none)')}
           </div>
+          ${actionHtml}
         </div>
-      `).join('');
+      `;
+      }).join('');
+
+      quarantineEl.querySelectorAll('.quar-promote-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-id');
+          btn.disabled = true;
+          try {
+            await apiFetch(`/api/quarantine/${id}/promote`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ lane })
+            });
+            await loadOrdersTab();
+            await loadStatus();
+          } catch (err) {
+            btn.disabled = false;
+            showAlert($('verify-tx-result'), err.message, 'crimson');
+          }
+        });
+      });
     }
   }
 
-  // Manual TxID Verifier
+  // Manual TxID Verifier with 0-byte client-side Zero-Secret Guard
+  $('verify-tx-input').addEventListener('input', (e) => {
+    const out = $('verify-tx-result');
+    const secretErr = detectClientSecret(e.target.value, 'strict');
+    if (secretErr) {
+      showAlert(out, secretErr, 'crimson');
+      $('verify-tx-btn').disabled = true;
+    } else {
+      $('verify-tx-btn').disabled = false;
+      if (out.textContent && out.textContent.startsWith('Zero-Secret Guard:')) {
+        hideAlert(out);
+      }
+    }
+  });
+
   $('verify-tx-btn').addEventListener('click', async () => {
     const txHash = $('verify-tx-input').value.trim();
     const out = $('verify-tx-result');
     if (!txHash) {
       showAlert(out, 'Paste a 64-character Pi Mainnet TxID first.', 'amber');
+      return;
+    }
+    const secretErr = detectClientSecret(txHash, 'strict');
+    if (secretErr) {
+      showAlert(out, secretErr, 'crimson');
       return;
     }
     showAlert(out, 'Checking Pi Mainnet Horizon...', '');

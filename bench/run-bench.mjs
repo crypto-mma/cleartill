@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { openDatabase } from '../src/db.mjs';
-import { HorizonClient } from '../src/horizon.mjs';
+import { normalizeMemo } from '../src/horizon.mjs';
 import {
   classifyQuarantine,
   createOrder,
@@ -31,66 +31,152 @@ function makeHash(seed) {
   return crypto.createHash('sha256').update(String(seed)).digest('hex');
 }
 
-async function runLiveHorizonBenchmark(n = 20) {
-  const baseUrl = process.env.HORIZON_URL || 'https://api.mainnet.minepi.com';
-  const client = new HorizonClient({ baseUrl, timeoutMs: 10000 });
-  const latenciesMs = [];
-  let successCount = 0;
+async function runLiveMainnetCensus({ targetUniquePayments = 1000, pageLimit = 200, maxPages = 40 } = {}) {
+  const baseUrl = (process.env.HORIZON_URL || 'https://api.mainnet.minepi.com').replace(/\/+$/, '');
+  const pageLatenciesMs = [];
+  let pagesFetched = 0;
   let failCount = 0;
   const errors = [];
 
-  let totalNativePaymentsObserved = 0;
+  const seenOpKeys = new Set();
+  let uniqueNativePayments = 0;
   let memoNoneCount = 0;
+  let memoPresentCount = 0;
   let spamMemoCount = 0;
   let dustCount = 0;
   let multiOpCount = 0;
-  const uniqueTxHashes = new Set();
 
-  for (let i = 0; i < n; i += 1) {
-    // Clear cache on each iteration so we measure real /payments + /transactions roundtrips
-    client.txMemoCache.clear();
+  let startLedger = Number.POSITIVE_INFINITY;
+  let endLedger = 0;
+  let utcStart = null;
+  let utcEnd = null;
+  let cursor = null;
+
+  for (let page = 0; page < maxPages && uniqueNativePayments < targetUniquePayments; page += 1) {
+    const params = new URLSearchParams({
+      order: 'desc',
+      limit: String(pageLimit),
+      join: 'transactions'
+    });
+    if (cursor) {
+      params.set('cursor', cursor);
+    }
+    const url = `${baseUrl}/payments?${params.toString()}`;
     const t0 = performance.now();
     try {
-      const payments = await client.fetchLatestMainnetPayments({ limit: 5 });
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(15000)
+      });
       const elapsed = performance.now() - t0;
-      latenciesMs.push(elapsed);
-      successCount += 1;
+      if (!res.ok) {
+        failCount += 1;
+        errors.push(`HTTP ${res.status} on page ${page + 1}`);
+        break;
+      }
+      const data = await res.json();
+      pageLatenciesMs.push(elapsed);
+      pagesFetched += 1;
 
-      for (const p of payments) {
-        if (uniqueTxHashes.has(`${p.txHash}:${p.opId}`)) continue;
-        uniqueTxHashes.add(`${p.txHash}:${p.opId}`);
-        totalNativePaymentsObserved += 1;
-        if (p.memoType === 'none' || !p.memo) memoNoneCount += 1;
-        if (p.operationCount > 1) multiOpCount += 1;
-        const q = classifyQuarantine(p);
+      const records = Array.isArray(data?._embedded?.records) ? data._embedded.records : [];
+      if (records.length === 0) break;
+
+      for (const rec of records) {
+        if (
+          !rec ||
+          rec.type !== 'payment' ||
+          rec.asset_type !== 'native' ||
+          rec.transaction_successful === false
+        ) {
+          continue;
+        }
+        const tx = rec.transaction || {};
+        if (tx.successful === false) continue;
+
+        const key = `${rec.transaction_hash}:${rec.id}`;
+        if (seenOpKeys.has(key)) continue;
+        seenOpKeys.add(key);
+
+        let amountStroops;
+        try {
+          amountStroops = parsePiToStroops(String(rec.amount));
+        } catch {
+          continue;
+        }
+
+        const normalized = normalizeMemo(tx.memo_type, tx.memo);
+        const ledger = Number(tx.ledger || 0);
+        const createdAtUtc = String(rec.created_at || tx.created_at || '');
+        const operationCount = Number(tx.operation_count || 1);
+
+        uniqueNativePayments += 1;
+        if (normalized.memoType === 'none' || !normalized.memo) {
+          memoNoneCount += 1;
+        } else {
+          memoPresentCount += 1;
+        }
+
+        if (operationCount > 1) multiOpCount += 1;
+
+        const q = classifyQuarantine({
+          amountStroops,
+          memoType: normalized.memoType,
+          memo: normalized.memo
+        });
         if (q === 'SPAM_MEMO') spamMemoCount += 1;
         if (q === 'DUST_AMOUNT') dustCount += 1;
+
+        if (ledger > 0) {
+          if (ledger < startLedger) startLedger = ledger;
+          if (ledger > endLedger) endLedger = ledger;
+        }
+        if (createdAtUtc) {
+          if (!utcStart || createdAtUtc < utcStart) utcStart = createdAtUtc;
+          if (!utcEnd || createdAtUtc > utcEnd) utcEnd = createdAtUtc;
+        }
       }
+
+      const lastRec = records[records.length - 1];
+      if (!lastRec || !lastRec.paging_token || lastRec.paging_token === cursor) {
+        break;
+      }
+      cursor = String(lastRec.paging_token);
     } catch (err) {
       failCount += 1;
       errors.push(err instanceof Error ? err.message : String(err));
+      break;
     }
   }
 
-  const memoNonePct = totalNativePaymentsObserved > 0
-    ? Number(((memoNoneCount / totalNativePaymentsObserved) * 100).toFixed(1))
+  const memoNonePct = uniqueNativePayments > 0
+    ? Number(((memoNoneCount / uniqueNativePayments) * 100).toFixed(2))
+    : 0;
+  const memoPresentPct = uniqueNativePayments > 0
+    ? Number(((memoPresentCount / uniqueNativePayments) * 100).toFixed(2))
     : 0;
 
   return {
-    endpoint: `${baseUrl}/payments?limit=5&order=desc`,
-    requests: n,
-    success_count: successCount,
+    endpoint: `${baseUrl}/payments?order=desc&limit=${pageLimit}&join=transactions`,
+    target_unique_payments: targetUniquePayments,
+    pages_fetched: pagesFetched,
     fail_count: failCount,
-    p50_ms: percentile(latenciesMs, 50),
-    p95_ms: percentile(latenciesMs, 95),
-    min_ms: latenciesMs.length ? Number(Math.min(...latenciesMs).toFixed(2)) : 0,
-    max_ms: latenciesMs.length ? Number(Math.max(...latenciesMs).toFixed(2)) : 0,
-    observed_unique_native_payments: totalNativePaymentsObserved,
-    observed_memo_none_count: memoNoneCount,
-    observed_memo_none_pct: memoNonePct,
-    observed_spam_memo_count: spamMemoCount,
-    observed_dust_count: dustCount,
-    observed_multi_op_tx_count: multiOpCount,
+    start_ledger: Number.isFinite(startLedger) ? startLedger : null,
+    end_ledger: endLedger > 0 ? endLedger : null,
+    utc_start: utcStart,
+    utc_end: utcEnd,
+    unique_native_payments: uniqueNativePayments,
+    memo_present_count: memoPresentCount,
+    memo_present_pct: memoPresentPct,
+    memo_none_count: memoNoneCount,
+    memo_none_pct: memoNonePct,
+    spam_memo_count: spamMemoCount,
+    dust_count: dustCount,
+    multi_op_tx_count: multiOpCount,
+    page_latency_p50_ms: percentile(pageLatenciesMs, 50),
+    page_latency_p95_ms: percentile(pageLatenciesMs, 95),
+    page_latency_min_ms: pageLatenciesMs.length ? Number(Math.min(...pageLatenciesMs).toFixed(2)) : 0,
+    page_latency_max_ms: pageLatenciesMs.length ? Number(Math.max(...pageLatenciesMs).toFixed(2)) : 0,
     errors: errors.slice(0, 5)
   };
 }
@@ -487,7 +573,7 @@ function runSimulatedReplayBenchmark() {
 }
 
 function renderBaselineMarkdown(results) {
-  const h = results.live_horizon_benchmark;
+  const c = results.mainnet_payment_census;
   const s = results.simulated_replay_benchmark;
   const catRows = Object.entries(s.categories)
     .map(([name, st]) => `| \`${name}\` | ${st.total} | ${st.passed}/${st.total} | ${st.false_approvals} |`)
@@ -499,21 +585,25 @@ function renderBaselineMarkdown(results) {
 - **Node.js Runtime:** \`${results.node_version}\`
 - **Command:** \`make bench\` (\`node bench/run-bench.mjs\`)
 
-## 1. Live Pi Mainnet Horizon Benchmark (n=${h.requests}, Read-Only)
+## 1. Live Pi Mainnet Payment Census (n=${c.unique_native_payments}, Paginated Read-Only)
 
-Real HTTP requests against \`${h.endpoint}\` plus per-transaction memo lookups (\`/transactions/{hash}\`):
+Paginated cursor walk against \`${c.endpoint}\`:
 
 | Metric | Measured Value |
 |---|---|
-| Requests / Success / Fail | ${h.requests} / ${h.success_count} / ${h.fail_count} |
-| End-to-end Lookup Latency p50 | **${h.p50_ms} ms** |
-| End-to-end Lookup Latency p95 | **${h.p95_ms} ms** |
-| Min / Max Latency | ${h.min_ms} ms / ${h.max_ms} ms |
-| Unique Native Payments Observed | ${h.observed_unique_native_payments} |
-| Observed \`memo_type: none\` Rate | **${h.observed_memo_none_pct}%** (${h.observed_memo_none_count}/${h.observed_unique_native_payments}) |
-| Observed Phishing Spam Memos | ${h.observed_spam_memo_count} |
-| Observed Dust Payments (<= 0.001 Pi) | ${h.observed_dust_count} |
-| Observed Multi-Operation Txs | ${h.observed_multi_op_tx_count} |
+| Ledger Range | \`${c.start_ledger}\` to \`${c.end_ledger}\` |
+| UTC Window | \`${c.utc_start}\` to \`${c.utc_end}\` |
+| Pages Fetched / Failures | ${c.pages_fetched} / ${c.fail_count} |
+| Unique Native Payments Sampled | **${c.unique_native_payments}** |
+| No-Memo Payments (\`memo_type: none\` or blank) | **${c.memo_none_count}** (**${c.memo_none_pct}%**) |
+| Memo-Present Payments | **${c.memo_present_count}** (**${c.memo_present_pct}%**) |
+| Dust Payments (<= 0.001 Pi) | ${c.dust_count} |
+| Phishing Spam Memos | ${c.spam_memo_count} |
+| Multi-Operation Transactions | ${c.multi_op_tx_count} |
+| Page Fetch Latency p50 / p95 | **${c.page_latency_p50_ms} ms** / **${c.page_latency_p95_ms} ms** |
+| Page Fetch Latency Min / Max | ${c.page_latency_min_ms} ms / ${c.page_latency_max_ms} ms |
+
+Note: Mainnet memo usage and dust activity vary by time of day, regional wallet traffic, and exchange batch sweeps. This census records the exact ledger window sampled at benchmark runtime rather than a universal constant.
 
 ## 2. Deterministic 100-Scenario Checkout Replay (SIMULATED)
 
@@ -538,26 +628,30 @@ ${catRows}
 }
 
 async function main() {
-  console.log('Running ClearTill benchmark suite (Live Mainnet Horizon n=20 + Simulated Replay n=100)...');
-  const liveHorizon = await runLiveHorizonBenchmark(20);
+  console.log('Running ClearTill benchmark suite (Paginated Mainnet Census n>=1000 + Simulated Replay n=100)...');
+  const mainnetCensus = await runLiveMainnetCensus({ targetUniquePayments: 1000, pageLimit: 200, maxPages: 40 });
   const simReplay = runSimulatedReplayBenchmark();
 
   const results = {
     version: '1.0.0',
     measured_at_utc: new Date().toISOString(),
     node_version: process.version,
-    live_horizon_benchmark: liveHorizon,
+    mainnet_payment_census: mainnetCensus,
     simulated_replay_benchmark: simReplay
   };
 
   fs.writeFileSync(RESULTS_PATH, `${JSON.stringify(results, null, 2)}\n`, 'utf8');
   fs.writeFileSync(BASELINE_PATH, renderBaselineMarkdown(results), 'utf8');
 
-  console.log('\n=== Live Pi Mainnet Horizon (n=20) ===');
+  console.log('\n=== Live Pi Mainnet Payment Census ===');
   console.log(
-    `Success: ${liveHorizon.success_count}/${liveHorizon.requests} (fail: ${liveHorizon.fail_count}) | ` +
-    `p50: ${liveHorizon.p50_ms} ms | p95: ${liveHorizon.p95_ms} ms | ` +
-    `memo_none: ${liveHorizon.observed_memo_none_pct}% | spam: ${liveHorizon.observed_spam_memo_count} | dust: ${liveHorizon.observed_dust_count}`
+    `Ledgers: ${mainnetCensus.start_ledger}..${mainnetCensus.end_ledger} | ` +
+    `UTC: ${mainnetCensus.utc_start} .. ${mainnetCensus.utc_end} | ` +
+    `Unique Payments: ${mainnetCensus.unique_native_payments} (${mainnetCensus.pages_fetched} pages, ${mainnetCensus.fail_count} fail) | ` +
+    `No-Memo: ${mainnetCensus.memo_none_count} (${mainnetCensus.memo_none_pct}%) | ` +
+    `Memo-Present: ${mainnetCensus.memo_present_count} (${mainnetCensus.memo_present_pct}%) | ` +
+    `Dust: ${mainnetCensus.dust_count} | Spam: ${mainnetCensus.spam_memo_count} | ` +
+    `Page p50/p95: ${mainnetCensus.page_latency_p50_ms}ms / ${mainnetCensus.page_latency_p95_ms}ms`
   );
 
   console.log('\n=== Deterministic Replay (SIMULATED, n=100) ===');
@@ -568,6 +662,10 @@ async function main() {
   );
   console.log(`\nWrote ${RESULTS_PATH} and ${BASELINE_PATH}`);
 
+  if (mainnetCensus.unique_native_payments < 1000) {
+    console.error(`Expected at least 1000 unique mainnet payments, got ${mainnetCensus.unique_native_payments}`);
+    process.exit(1);
+  }
   if (simReplay.false_approvals !== 0 || simReplay.passed_scenarios !== simReplay.total_scenarios) {
     process.exit(1);
   }

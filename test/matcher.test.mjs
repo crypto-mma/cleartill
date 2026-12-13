@@ -11,11 +11,13 @@ import {
   listOrders,
   listQuarantinedEvents,
   listUnmatchedEvents,
+  promoteQuarantinedEvent,
   reconcilePayment,
+  recordFakeTxQuarantine,
   recordOrderRefundNote
 } from '../src/matcher.mjs';
 import { verifyReceiptBundle } from '../src/receipt.mjs';
-import { DEMO_MERCHANT_ADDRESS } from '../src/strkey.mjs';
+import { DEMO_MERCHANT_ADDRESS, encodeEd25519PublicKey } from '../src/strkey.mjs';
 import { parsePiToStroops } from '../src/stroops.mjs';
 import { buildZReport, formatZReportCsv } from '../src/zreport.mjs';
 
@@ -360,6 +362,161 @@ test('matcher: +5m late grace window, historical tx guard, dust/spam quarantine,
     assert.ok(csv.startsWith('date_utc,ledger_mode,order_id'));
     assert.ok(csv.includes('LIVE_MAINNET'));
     assert.equal(csv.includes('SIMULATED'), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('matcher: P0-2 poll re-observation idempotency vs different-order replay, P1-1 outage recovery, P1-3 quarantine promote, P2-4 recipient enforcement', () => {
+  const db = openDatabase(':memory:');
+  const otherMerchant = encodeEd25519PublicKey(new Uint8Array(32).fill(9));
+  try {
+    // P0-2: Poll re-observation is idempotent (0 DUPLICATE_REPLAY quarantine), different-order replay quarantines
+    const ordA = createOrder(db, { lane: 'live', baseAmountPi: '3.00', merchantAddress: M, nowMs: T0 });
+    const ordB = createOrder(db, { lane: 'live', baseAmountPi: '3.00', merchantAddress: M, nowMs: T0 + 100 });
+    const payA = {
+      txHash: '4'.repeat(64),
+      opId: '4001',
+      toAddress: M,
+      amountStroops: BigInt(ordA.expectedAmountStroops),
+      memoType: 'text',
+      memo: ordA.orderMemo,
+      createdAtUtc: new Date(T0 + 5000).toISOString(),
+      createdAtMs: T0 + 5000
+    };
+    const firstMatch = reconcilePayment(db, { lane: 'live', payment: payA, nowMs: T0 + 5000, source: 'poll' });
+    assert.equal(firstMatch.action, 'MATCHED');
+
+    const pollAgain = reconcilePayment(db, { lane: 'live', payment: payA, nowMs: T0 + 20_000, source: 'poll' });
+    assert.equal(pollAgain.action, 'ALREADY_RECORDED');
+    assert.equal(listQuarantinedEvents(db, { lane: 'live' }).length, 0);
+
+    // Explicit replay against DIFFERENT order B -> rejected AND quarantined as DUPLICATE_REPLAY
+    const replayB = reconcilePayment(db, {
+      lane: 'live',
+      payment: { ...payA, memo: ordB.orderMemo },
+      nowMs: T0 + 25_000,
+      source: 'direct'
+    });
+    assert.equal(replayB.action, 'DUPLICATE_REPLAY_BLOCKED');
+    assert.equal(replayB.quarantined, true);
+    assert.equal(listQuarantinedEvents(db, { lane: 'live' }).filter((q) => q.reason === 'DUPLICATE_REPLAY').length, 1);
+
+    // P2-4: Recipient enforcement blocks payments sent to another G... address in Mode A and Mode B
+    const wrongToModeA = reconcilePayment(db, {
+      lane: 'live',
+      payment: {
+        txHash: '5'.repeat(64),
+        opId: '5001',
+        toAddress: otherMerchant,
+        amountStroops: BigInt(ordB.expectedAmountStroops),
+        memoType: 'text',
+        memo: ordB.orderMemo,
+        createdAtUtc: new Date(T0 + 6000).toISOString(),
+        createdAtMs: T0 + 6000
+      },
+      nowMs: T0 + 6000
+    });
+    assert.equal(wrongToModeA.action, 'UNMATCHED');
+    assert.equal(wrongToModeA.reason, 'RECIPIENT_MISMATCH');
+    assert.equal(getOrderWithPayments(db, { lane: 'live', orderId: ordB.id }).status, 'PENDING');
+
+    const wrongToModeB = reconcilePayment(db, {
+      lane: 'live',
+      payment: {
+        txHash: '5'.repeat(64),
+        opId: '5002',
+        toAddress: otherMerchant,
+        amountStroops: BigInt(ordB.expectedAmountStroops),
+        memoType: 'none',
+        memo: '',
+        createdAtUtc: new Date(T0 + 6500).toISOString(),
+        createdAtMs: T0 + 6500
+      },
+      nowMs: T0 + 6500
+    });
+    assert.equal(wrongToModeB.action, 'UNMATCHED');
+    assert.equal(wrongToModeB.reason, 'RECIPIENT_MISMATCH');
+    assert.equal(getOrderWithPayments(db, { lane: 'live', orderId: ordB.id }).status, 'PENDING');
+
+    // P1-1: Mode B recovery for an order already marked EXPIRED during a poller outage
+    const ordOutage = createOrder(db, { lane: 'live', baseAmountPi: '7.50', merchantAddress: M, timeoutMinutes: 15, nowMs: T0 + 1000 });
+    const outageNow = ordOutage.lateGraceUntilMs + 60_000;
+    expireStaleOrders(db, { lane: 'live', nowMs: outageNow });
+    assert.equal(getOrderWithPayments(db, { lane: 'live', orderId: ordOutage.id }).status, 'EXPIRED');
+
+    // Payment ledger timestamp was on time (T0 + 3 minutes) -> Mode B recovers EXPIRED order to PAID
+    const onTimePayMs = T0 + 3 * 60 * 1000;
+    const recovered = reconcilePayment(db, {
+      lane: 'live',
+      payment: {
+        txHash: '6'.repeat(64),
+        opId: '6001',
+        toAddress: M,
+        amountStroops: BigInt(ordOutage.expectedAmountStroops),
+        memoType: 'none',
+        memo: '',
+        createdAtUtc: new Date(onTimePayMs).toISOString(),
+        createdAtMs: onTimePayMs
+      },
+      nowMs: outageNow,
+      source: 'poll'
+    });
+    assert.equal(recovered.action, 'MATCHED');
+    assert.equal(recovered.matchMode, 'MODE_B_MICRO_TAG');
+    assert.equal(getOrderWithPayments(db, { lane: 'live', orderId: ordOutage.id }).status, 'PAID');
+
+    // P1-3: Promote false-positive SPAM_MEMO quarantine -> Unmatched Queue -> link to order -> PAID
+    const ordRecover = createOrder(db, { lane: 'live', baseAmountPi: '4.25', merchantAddress: M, nowMs: outageNow });
+    const falseSpamPay = {
+      txHash: '7'.repeat(64),
+      opId: '7001',
+      toAddress: M,
+      amountStroops: BigInt(ordRecover.expectedAmountStroops),
+      memoType: 'text',
+      memo: 'invoice from coffee.app counter',
+      createdAtUtc: new Date(outageNow + 1000).toISOString(),
+      createdAtMs: outageNow + 1000
+    };
+    const qRes = reconcilePayment(db, { lane: 'live', payment: falseSpamPay, nowMs: outageNow + 1000 });
+    assert.equal(qRes.action, 'QUARANTINED');
+    assert.equal(qRes.reason, 'SPAM_MEMO');
+
+    const spamRow = listQuarantinedEvents(db, { lane: 'live' }).find((q) => q.txHash === '7'.repeat(64));
+    assert.ok(spamRow);
+    const promoted = promoteQuarantinedEvent(db, { lane: 'live', quarantineId: spamRow.id, nowMs: outageNow + 2000 });
+    assert.equal(promoted.reason, 'PROMOTED_FROM_QUARANTINE');
+    assert.equal(listQuarantinedEvents(db, { lane: 'live' }).some((q) => q.id === spamRow.id), false);
+
+    // Re-polling after promotion does NOT re-quarantine
+    const repollAfterPromote = reconcilePayment(db, { lane: 'live', payment: falseSpamPay, nowMs: outageNow + 3000, source: 'poll' });
+    assert.equal(repollAfterPromote.action, 'ALREADY_UNMATCHED');
+
+    // Link promoted unmatched payment to ordRecover -> PAID
+    const linked = linkUnmatchedToOrder(db, { lane: 'live', unmatchedId: promoted.unmatchedId, orderId: ordRecover.id, nowMs: outageNow + 4000 });
+    assert.equal(linked.status, 'PAID');
+
+    // DUPLICATE_REPLAY and FAKE_TXID cannot be promoted
+    const dupRow = listQuarantinedEvents(db, { lane: 'live' }).find((q) => q.reason === 'DUPLICATE_REPLAY');
+    assert.throws(
+      () => promoteQuarantinedEvent(db, { lane: 'live', quarantineId: dupRow.id }),
+      (err) => err.statusCode === 409 && err.code === 'QUARANTINE_NOT_PROMOTABLE'
+    );
+    recordFakeTxQuarantine(db, { lane: 'live', txHash: '0'.repeat(64), nowMs: outageNow + 5000 });
+    const fakeRow = listQuarantinedEvents(db, { lane: 'live' }).find((q) => q.reason === 'FAKE_TXID');
+    assert.throws(
+      () => promoteQuarantinedEvent(db, { lane: 'live', quarantineId: fakeRow.id }),
+      (err) => err.statusCode === 409 && err.code === 'QUARANTINE_NOT_PROMOTABLE'
+    );
+
+    // P2-3: buildZReport rejects invalid calendar dates and expires stale orders first
+    assert.throws(() => buildZReport(db, { lane: 'live', date: '2026-99-99' }), (err) => err.statusCode === 400);
+    assert.throws(() => buildZReport(db, { lane: 'live', date: '2026-02-30' }), (err) => err.statusCode === 400);
+    const staleOrd = createOrder(db, { lane: 'live', baseAmountPi: '1.50', merchantAddress: M, timeoutMinutes: 1, nowMs: T0 + 5000 });
+    assert.equal(staleOrd.status, 'PENDING');
+    const zReport = buildZReport(db, { lane: 'live', date: '2026-12-13', nowMs: staleOrd.lateGraceUntilMs + 1000 });
+    assert.ok(zReport.summary.expiredCount >= 1);
+    assert.equal(getOrderWithPayments(db, { lane: 'live', orderId: staleOrd.id }).status, 'EXPIRED');
   } finally {
     db.close();
   }

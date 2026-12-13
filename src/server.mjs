@@ -23,6 +23,7 @@ import {
   listOrders,
   listQuarantinedEvents,
   listUnmatchedEvents,
+  promoteQuarantinedEvent,
   reconcilePayment,
   recordFakeTxQuarantine,
   recordOrderRefundNote,
@@ -47,6 +48,7 @@ import { buildZReport, formatZReportCsv } from './zreport.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+const PUBLIC_DIR_PREFIX = PUBLIC_DIR.endsWith(path.sep) ? PUBLIC_DIR : `${PUBLIC_DIR}${path.sep}`;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -57,33 +59,144 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8'
 };
 
-const CSP_HEADER = [
+const BASE_CSP_DIRECTIVES = [
   "default-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self'",
   "img-src 'self' data:",
-  "connect-src 'self'",
-  "frame-ancestors 'self' https://*.pinet.com https://*.minepi.com http://localhost:* http://127.0.0.1:*"
-].join('; ');
+  "connect-src 'self'"
+];
 
-function applyCommonHeaders(res) {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', CSP_HEADER);
+function buildCspHeader(previewMode) {
+  if (previewMode) {
+    return [...BASE_CSP_DIRECTIVES, "frame-ancestors 'self'"].join('; ');
+  }
+  return BASE_CSP_DIRECTIVES.join('; ');
 }
 
-function sendJson(res, statusCode, data) {
-  const payload = JSON.stringify(data, (_key, value) => (typeof value === 'bigint' ? value.toString() : value));
-  applyCommonHeaders(res);
-  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(payload);
+function sanitizeFilenamePart(value, fallback = 'receipt') {
+  const clean = String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  return clean || fallback;
 }
 
-function sendText(res, statusCode, contentType, body, extraHeaders = {}) {
-  applyCommonHeaders(res);
-  res.writeHead(statusCode, { 'Content-Type': contentType, 'Cache-Control': 'no-store', ...extraHeaders });
-  res.end(body);
+function renderLegalPage({ title, heading, sections }) {
+  const sectionHtml = sections
+    .map(
+      (s) => `<section class="sec"><h2>${s.heading}</h2><p>${s.body}</p></section>`
+    )
+    .join('\n');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title} | ClearTill v1.0.0</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 16px;
+    background: #F8FAFC;
+    color: #0F172A;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.6;
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    padding: 28px;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    border-bottom: 1px solid #E2E8F0;
+    padding-bottom: 14px;
+    margin-bottom: 20px;
+  }
+  h1 { margin: 0; font-size: 22px; color: #091426; }
+  h2 { margin: 18px 0 6px; font-size: 15px; color: #1E293B; }
+  p { margin: 0 0 10px; font-size: 14px; color: #334155; }
+  a { color: #059669; text-decoration: none; font-weight: 600; font-size: 13px; }
+  a:hover { text-decoration: underline; }
+  footer {
+    margin-top: 24px;
+    padding-top: 14px;
+    border-top: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #64748B;
+  }
+</style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>${heading}</h1>
+      <a href="/">Back to ClearTill POS</a>
+    </header>
+    ${sectionHtml}
+    <footer>
+      <span>ClearTill v1.0.0 · Local-First Non-Custodial Merchant POS</span>
+      <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+    </footer>
+  </main>
+</body>
+</html>
+`;
 }
+
+const PRIVACY_HTML = renderLegalPage({
+  title: 'Privacy Policy',
+  heading: 'ClearTill Privacy Policy',
+  sections: [
+    {
+      heading: '1. Local-First Merchant Data',
+      body: 'ClearTill runs locally in your SoloHost, Docker, or Node.js environment. Checkout orders, reconciled payment records, unmatched incoming items, quarantine logs, and daily Z-reports stay in your local SQLite database.'
+    },
+    {
+      heading: '2. Zero-Secret Design',
+      body: 'ClearTill uses only your public 56-character G... Pi receiving address. Secret seeds (S...) and 12/24-word recovery passphrases are never requested and are actively blocked in both the browser and server.'
+    },
+    {
+      heading: '3. External Network Activity',
+      body: 'ClearTill sends read-only HTTPS GET requests only to the configured Pi Mainnet Horizon API (https://api.mainnet.minepi.com by default) to verify public ledger payments. No external fonts, CDN scripts, or analytics trackers are loaded.'
+    },
+    {
+      heading: '4. Preview Mode Session Cookie & Offline Receipts',
+      body: 'In Preview Mode, a single functional HttpOnly cookie (ct_preview_sid) isolates temporary simulated checkout tables. Offline receipt verification runs inside your browser with WebCrypto and zero outbound network requests.'
+    }
+  ]
+});
+
+const TERMS_HTML = renderLegalPage({
+  title: 'Terms of Service',
+  heading: 'ClearTill Terms of Service',
+  sections: [
+    {
+      heading: '1. Scope & Independent Software Notice',
+      body: 'ClearTill is an independent open-source point-of-sale register and receipt tool for goods and services paid in Pi. It is not affiliated with, endorsed by, or operated by Pi Network, SocialChain, or the Pi Core Team.'
+    },
+    {
+      heading: '2. Non-Custodial Pi-Only Commerce',
+      body: 'ClearTill does not custody, transmit, escrow, or convert funds, and does not provide exchange or brokerage services. Merchants are solely responsible for verifying their public G... receiving address and meeting local tax and commercial rules.'
+    },
+    {
+      heading: '3. Direct Pi Wallet Payments',
+      body: 'Customers should send directly from Pi Wallet rather than exchange withdrawals, because withdrawal fees alter exact stroop totals used for deterministic micro-tag matching.'
+    },
+    {
+      heading: '4. Operational Limits & No Warranty',
+      body: 'Live payment detection depends on reachability of the configured Pi Mainnet Horizon API. Under SoloHost Remote v0.6.4, remote pairing serves a single counter device. Software is provided AS IS under the MIT License without warranty.'
+    }
+  ]
+});
 
 async function readJsonBody(req, maxBytes = 256 * 1024) {
   const chunks = [];
@@ -134,6 +247,26 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
   const database = db || openDatabase(config.dbPath);
   const horizonClient = horizon || new HorizonClient({ baseUrl: config.horizonUrl });
   const pollerHealth = new PollerHealth(config.pollIntervalSeconds);
+  const cspHeader = buildCspHeader(config.previewMode);
+
+  function applyCommonHeaders(res) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', cspHeader);
+  }
+
+  function sendJson(res, statusCode, data) {
+    const payload = JSON.stringify(data, (_key, value) => (typeof value === 'bigint' ? value.toString() : value));
+    applyCommonHeaders(res);
+    res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(payload);
+  }
+
+  function sendText(res, statusCode, contentType, body, extraHeaders = {}) {
+    applyCommonHeaders(res);
+    res.writeHead(statusCode, { 'Content-Type': contentType, 'Cache-Control': 'no-store', ...extraHeaders });
+    res.end(body);
+  }
 
   function getRuntimeSettings() {
     const saved = getAllSettings(database);
@@ -171,9 +304,9 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
   async function runPollCycle() {
     if (pollInFlight) return { skipped: true };
     const settings = getRuntimeSettings();
-    expireStaleOrders(database, { lane: 'live', nowMs: Date.now() });
 
     if (!settings.merchantConfigured) {
+      expireStaleOrders(database, { lane: 'live', nowMs: Date.now() });
       return { skipped: true, reason: 'MERCHANT_NOT_CONFIGURED' };
     }
 
@@ -185,21 +318,27 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
       let unmatched = 0;
       let quarantined = 0;
       let duplicates = 0;
+      let alreadyRecorded = 0;
 
+      // Match incoming payments BEFORE expiring stale orders so outage recoveries settle cleanly
       // Process oldest-to-newest so chronological order and split top-ups apply cleanly
       const chronological = [...payments].sort((a, b) => a.createdAtMs - b.createdAtMs);
       for (const payment of chronological) {
         const res = reconcilePayment(database, {
           lane: 'live',
           payment,
-          nowMs: Date.now()
+          nowMs: Date.now(),
+          source: 'poll'
         });
         if (res.action === 'MATCHED') matched += 1;
         else if (res.action === 'LATE_PAYMENT_REVIEW') lateReview += 1;
         else if (res.action === 'UNMATCHED') unmatched += 1;
         else if (res.action === 'QUARANTINED') quarantined += 1;
         else if (res.action === 'DUPLICATE_REPLAY_BLOCKED') duplicates += 1;
+        else if (res.action === 'ALREADY_RECORDED') alreadyRecorded += 1;
       }
+
+      expireStaleOrders(database, { lane: 'live', nowMs: Date.now() });
 
       pollerHealth.recordSuccess(Date.now());
       return {
@@ -210,6 +349,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
         unmatched,
         quarantined,
         duplicates,
+        alreadyRecorded,
         health: pollerHealth.snapshot()
       };
     } catch (err) {
@@ -262,11 +402,19 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
   }
 
   async function handleRequest(req, res) {
-    const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const pathname = urlObj.pathname;
-    const method = (req.method || 'GET').toUpperCase();
-
     try {
+      let urlObj;
+      try {
+        urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+      } catch {
+        const err = new Error('Malformed request URL');
+        err.statusCode = 400;
+        err.code = 'BAD_REQUEST';
+        throw err;
+      }
+      const pathname = urlObj.pathname;
+      const method = (req.method || 'GET').toUpperCase();
+
       // Health check (used by Docker healthcheck and SoloHost)
       if (method === 'GET' && pathname === '/healthz') {
         const probe = database.prepare('SELECT 1 AS ok').get();
@@ -278,6 +426,14 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
           db: 'ok',
           utc: new Date().toISOString()
         });
+      }
+
+      if (method === 'GET' && pathname === '/privacy') {
+        return sendText(res, 200, 'text/html; charset=utf-8', PRIVACY_HTML);
+      }
+
+      if (method === 'GET' && pathname === '/terms') {
+        return sendText(res, 200, 'text/html; charset=utf-8', TERMS_HTML);
       }
 
       // Ensure preview session cookie for API and page requests
@@ -315,13 +471,17 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
       if (method === 'POST' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
 
-        // Zero-Secret Guard checks EVERY input field before processing
-        for (const field of ['merchantAddress', 'storeName']) {
-          if (typeof body[field] === 'string') {
-            const secretCheck = detectSecretInput(body[field]);
-            if (secretCheck.blocked) {
-              return sendJson(res, 400, { ok: false, code: secretCheck.code, error: secretCheck.message });
-            }
+        // Zero-Secret Guard checks address strictly and text fields with 12-word mnemonic threshold
+        if (typeof body.merchantAddress === 'string') {
+          const secretCheck = detectSecretInput(body.merchantAddress, { mode: 'strict' });
+          if (secretCheck.blocked) {
+            return sendJson(res, 400, { ok: false, code: secretCheck.code, error: secretCheck.message });
+          }
+        }
+        if (typeof body.storeName === 'string') {
+          const secretCheck = detectSecretInput(body.storeName, { mode: 'text' });
+          if (secretCheck.blocked) {
+            return sendJson(res, 400, { ok: false, code: secretCheck.code, error: secretCheck.message });
           }
         }
 
@@ -392,7 +552,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
         }
 
         if (typeof body.itemNote === 'string') {
-          const secretCheck = detectSecretInput(body.itemNote);
+          const secretCheck = detectSecretInput(body.itemNote, { mode: 'text' });
           if (secretCheck.blocked) {
             return sendJson(res, 400, { ok: false, code: secretCheck.code, error: secretCheck.message });
           }
@@ -448,7 +608,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
             200,
             'application/json; charset=utf-8',
             `${JSON.stringify(order.receiptBundle, null, 2)}\n`,
-            { 'Content-Disposition': `attachment; filename="cleartill-receipt-${order.orderMemo}.json"` }
+            { 'Content-Disposition': `attachment; filename="cleartill-receipt-${sanitizeFilenamePart(order.orderMemo, 'order')}.json"` }
           );
         }
 
@@ -460,7 +620,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
           }
           const html = renderReceiptHtml(order.receiptBundle);
           return sendText(res, 200, 'text/html; charset=utf-8', html, {
-            'Content-Disposition': `attachment; filename="cleartill-receipt-${order.orderMemo}.html"`
+            'Content-Disposition': `attachment; filename="cleartill-receipt-${sanitizeFilenamePart(order.orderMemo, 'order')}.html"`
           });
         }
 
@@ -537,7 +697,26 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
         return sendJson(res, 200, { lane, events });
       }
 
+      const quarantinePromoteMatch = pathname.match(/^\/api\/quarantine\/(\d+)\/promote$/);
+      if (method === 'POST' && quarantinePromoteMatch) {
+        const quarantineId = Number.parseInt(quarantinePromoteMatch[1], 10);
+        const body = await readJsonBody(req);
+        const lane = resolveLane(urlObj, body.lane);
+        if (config.previewMode && lane === 'live') {
+          return sendJson(res, 403, { ok: false, error: 'Live lane is read-only in Preview Mode' });
+        }
+        const promoted = promoteQuarantinedEvent(database, { lane, sessionId, quarantineId });
+        return sendJson(res, 200, { ok: true, promoted });
+      }
+
       if (method === 'POST' && pathname === '/api/poll-now') {
+        if (config.previewMode) {
+          return sendJson(res, 403, {
+            ok: false,
+            code: 'PREVIEW_READ_ONLY',
+            error: 'Live background polling is disabled in Preview Mode.'
+          });
+        }
         const result = await runPollCycle();
         return sendJson(res, 200, result);
       }
@@ -546,7 +725,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
         const body = await readJsonBody(req);
         const txHash = String(body.txHash || '').trim();
         const lane = resolveLane(urlObj, body.lane);
-        const secretCheck = detectSecretInput(txHash);
+        const secretCheck = detectSecretInput(txHash, { mode: 'strict' });
         if (secretCheck.blocked) {
           return sendJson(res, 400, { ok: false, code: secretCheck.code, error: secretCheck.message });
         }
@@ -618,6 +797,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
       if (method === 'GET' && pathname === '/api/z-report') {
         const lane = resolveLane(urlObj);
         const date = urlObj.searchParams.get('date');
+        expireStaleOrders(database, { lane, sessionId, nowMs: Date.now() });
         const report = buildZReport(database, { lane, sessionId, date });
         return sendJson(res, 200, report);
       }
@@ -625,10 +805,11 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
       if (method === 'GET' && pathname === '/api/z-report.csv') {
         const lane = resolveLane(urlObj);
         const date = urlObj.searchParams.get('date');
+        expireStaleOrders(database, { lane, sessionId, nowMs: Date.now() });
         const report = buildZReport(database, { lane, sessionId, date });
         const csv = formatZReportCsv(report);
         return sendText(res, 200, 'text/csv; charset=utf-8', csv, {
-          'Content-Disposition': `attachment; filename="cleartill-zreport-${report.lane}-${report.date}.csv"`
+          'Content-Disposition': `attachment; filename="cleartill-zreport-${sanitizeFilenamePart(report.lane, 'live')}-${sanitizeFilenamePart(report.date, 'report')}.csv"`
         });
       }
 
@@ -712,8 +893,9 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
           return sendJson(res, 400, { ok: false, error: check.error || 'Invalid receipt bundle' });
         }
         const html = renderReceiptHtml(body);
+        const safeId = sanitizeFilenamePart(body.payload.order_id, 'mainnet');
         return sendText(res, 200, 'text/html; charset=utf-8', html, {
-          'Content-Disposition': `attachment; filename="cleartill-mainnet-receipt-${body.payload.order_id}.html"`
+          'Content-Disposition': `attachment; filename="cleartill-mainnet-receipt-${safeId}.html"`
         });
       }
 
@@ -753,9 +935,15 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
 
       // Static assets
       if (method === 'GET' || method === 'HEAD') {
-        const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+        let decodedPathname;
+        try {
+          decodedPathname = decodeURIComponent(pathname);
+        } catch {
+          return sendJson(res, 400, { ok: false, code: 'BAD_REQUEST', error: 'Invalid path encoding' });
+        }
+        const relPath = decodedPathname === '/' ? 'index.html' : decodedPathname.replace(/^\/+/, '');
         const safePath = path.resolve(PUBLIC_DIR, relPath);
-        if (!safePath.startsWith(PUBLIC_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
+        if (!safePath.startsWith(PUBLIC_DIR_PREFIX) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
           return sendJson(res, 404, { ok: false, error: 'Not found' });
         }
         const ext = path.extname(safePath).toLowerCase();
@@ -787,7 +975,17 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
   }
 
   const server = http.createServer((req, res) => {
-    handleRequest(req, res);
+    Promise.resolve(handleRequest(req, res)).catch((err) => {
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          ok: false,
+          code: 'INTERNAL_ERROR',
+          error: err instanceof Error ? err.message : 'Unexpected server error'
+        });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
   });
 
   return {

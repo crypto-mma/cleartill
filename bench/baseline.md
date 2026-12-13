@@ -1,24 +1,28 @@
 # ClearTill v1.0.0 Measured Benchmark Baseline
 
-- **Measured At (UTC):** `2026-12-13T01:36:51.268Z`
+- **Measured At (UTC):** `2026-12-13T01:54:16.989Z`
 - **Node.js Runtime:** `v22.23.5`
 - **Command:** `make bench` (`node bench/run-bench.mjs`)
 
-## 1. Live Pi Mainnet Horizon Benchmark (n=20, Read-Only)
+## 1. Live Pi Mainnet Payment Census (n=1185, Paginated Read-Only)
 
-Real HTTP requests against `https://api.mainnet.minepi.com/payments?limit=5&order=desc` plus per-transaction memo lookups (`/transactions/{hash}`):
+Paginated cursor walk against `https://api.mainnet.minepi.com/payments?order=desc&limit=200&join=transactions`:
 
 | Metric | Measured Value |
 |---|---|
-| Requests / Success / Fail | 20 / 20 / 0 |
-| End-to-end Lookup Latency p50 | **789.28 ms** |
-| End-to-end Lookup Latency p95 | **869.8 ms** |
-| Min / Max Latency | 777.35 ms / 1119.13 ms |
-| Unique Native Payments Observed | 9 |
-| Observed `memo_type: none` Rate | **100%** (9/9) |
-| Observed Phishing Spam Memos | 0 |
-| Observed Dust Payments (<= 0.001 Pi) | 1 |
-| Observed Multi-Operation Txs | 0 |
+| Ledger Range | `30238678` to `30238707` |
+| UTC Window | `2026-12-13T01:51:44Z` to `2026-12-13T01:54:09Z` |
+| Pages Fetched / Failures | 6 / 0 |
+| Unique Native Payments Sampled | **1185** |
+| No-Memo Payments (`memo_type: none` or blank) | **1097** (**92.57%**) |
+| Memo-Present Payments | **88** (**7.43%**) |
+| Dust Payments (<= 0.001 Pi) | 26 |
+| Phishing Spam Memos | 0 |
+| Multi-Operation Transactions | 425 |
+| Page Fetch Latency p50 / p95 | **219.77 ms** / **692.63 ms** |
+| Page Fetch Latency Min / Max | 195.51 ms / 692.63 ms |
+
+Note: Mainnet memo usage and dust activity vary by time of day, regional wallet traffic, and exchange batch sweeps. This census records the exact ledger window sampled at benchmark runtime rather than a universal constant.
 
 ## 2. Deterministic 100-Scenario Checkout Replay (SIMULATED)
 
@@ -30,9 +34,9 @@ All 100 scenarios run in isolated in-memory SQLite `sim_*` tables using integer 
 | Scenarios Passed | **100 / 100 (100%)** |
 | False Approvals (Fake / Underpaid / Duplicate / Spam) | **0 / 100 (0%)** |
 | Receipts Generated & SHA-256 Verified | 50 |
-| Reconciliation + Receipt Latency p50 | **0.43 ms** |
-| Reconciliation + Receipt Latency p95 | **1.31 ms** |
-| Max Scenario Latency | 14.8 ms |
+| Reconciliation + Receipt Latency p50 | **0.39 ms** |
+| Reconciliation + Receipt Latency p95 | **1.07 ms** |
+| Max Scenario Latency | 14.34 ms |
 
 ### Category Breakdown
 
