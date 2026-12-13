@@ -1,0 +1,65 @@
+# ClearTill v2 Unmanned Submission Contract (Pi Next Hackathon 2026)
+schema_version: 2
+
+competition:
+  name: "Pi Next Hackathon 2026"
+  url: "https://minepi.com/pi-next/"
+  portal_url: "https://developers.minepi.com/hackathon"
+  deadline: "2027-01-06T16:59:00+09:00"
+
+solohost_app_id: "jdaiaiaiai/cleartill"
+solohost_app_id_required: true
+
+public_repo: "https://github.com/crypto-mma/cleartill"
+public_repo_required: true
+public_repo_check: "http_200"
+
+live_preview:
+  url: "https://cleartill-preview.onrender.com"
+  healthz_url: "https://cleartill-preview.onrender.com/healthz"
+  required: true
+  check: "http_200"
+
+ghcr_image:
+  ref: "ghcr.io/crypto-mma/cleartill:v1.0.0"
+  tag: "v1.0.0"
+  required: true
+  check: "oci_anonymous_pull"
+
+demo_video:
+  required: true
+  max_duration_sec: 180
+  target_duration_sec: "150-170"
+  format: "1920x1080 H.264 30fps AAC 48kHz stereo"
+  channel_url: "https://www.youtube.com/channel/UCAtvXNBdNYVUgXYRjUwrOTQ"
+  url: ""
+  status: "pending_youtube_upload"
+
+privacy_terms:
+  required: true
+  check: "http_200"
+  privacy_url: "https://cleartill-preview.onrender.com/privacy"
+  terms_url: "https://cleartill-preview.onrender.com/terms"
+  repo_privacy_url: "https://github.com/crypto-mma/cleartill/blob/main/PRIVACY.md"
+  repo_terms_url: "https://github.com/crypto-mma/cleartill/blob/main/TERMS.md"
+
+benchmark:
+  results_file: "bench/results.json"
+  readme_file: "README.md"
+  unique_native_payments: 1185
+  memo_none_count: 1097
+  memo_none_pct: 92.57
+  memo_present_count: 88
+  memo_present_pct: 7.43
+  pages_fetched: 6
+  dust_count: 26
+  spam_memo_count: 0
+  page_latency_p50_ms: 219.77
+  page_latency_p95_ms: 692.63
+  simulated_total_scenarios: 100
+  simulated_passed_scenarios: 100
+  simulated_accuracy_pct: 100
+  simulated_false_approvals: 0
+  simulated_receipts_sha256_verified: 50
+  simulated_p50_ms: 0.39
+  simulated_p95_ms: 1.07
