@@ -32,8 +32,8 @@ demo_video:
   target_duration_sec: "150-170"
   format: "1920x1080 H.264 30fps AAC 48kHz stereo"
   channel_url: "https://www.youtube.com/channel/UCAtvXNBdNYVUgXYRjUwrOTQ"
-  url: ""
-  status: "pending_youtube_upload"
+  url: "https://youtu.be/Sy8omqpJ2Cc"
+  status: "uploaded_unlisted"
 
 privacy_terms:
   required: true

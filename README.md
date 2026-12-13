@@ -4,6 +4,8 @@
 
 **Live Read-Only HTTPS Preview:** [https://cleartill-preview.onrender.com](https://cleartill-preview.onrender.com) (zero login, no Pi wallet secret needed; health check at [`/healthz`](https://cleartill-preview.onrender.com/healthz))
 
+**Demo Video (2:40, 1080p):** [https://youtu.be/Sy8omqpJ2Cc](https://youtu.be/Sy8omqpJ2Cc) (walkthrough of live Mainnet verification, simulated checkout scenarios, offline WebCrypto receipt check, and Z-report closeout)
+
 ClearTill is a self-hosted point-of-sale register, customer receipt issuer, and daily closeout ledger for small shops, cafes, pop-up booths, and solo freelancers accepting Pi on Mainnet. It matches incoming Pi Wallet transfers automatically using read-only Horizon polling, handles both memo-tagged and no-memo payments cleanly with exact integer stroop accounting, issues self-verifying HTML/JSON customer receipts, and closes out the day with a one-click Z-report and CSV export.
 
 - **Non-Custodial & Zero-Secret:** Uses only your public 56-character `G...` Pi receiving address via read-only Horizon queries (`https://api.mainnet.minepi.com`). Secret seeds (`S...`) and recovery passphrases are never requested and are blocked on both browser and server.
