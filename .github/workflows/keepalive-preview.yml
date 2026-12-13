@@ -1,0 +1,21 @@
+name: keepalive-preview
+
+on:
+  schedule:
+    - cron: '*/14 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keepalive-preview
+  cancel-in-progress: true
+
+jobs:
+  ping-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Render live preview health endpoint
+        run: curl -fsS --max-time 30 https://cleartill-preview.onrender.com/healthz

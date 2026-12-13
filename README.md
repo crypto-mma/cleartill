@@ -2,11 +2,20 @@
 
 **Goods & Services Merchant / Freelancer POS (Pi-Only Commerce)**
 
+**Live Read-Only HTTPS Preview:** [https://cleartill-preview.onrender.com](https://cleartill-preview.onrender.com) (zero login, no Pi wallet secret needed; health check at [`/healthz`](https://cleartill-preview.onrender.com/healthz))
+
 ClearTill is a self-hosted point-of-sale register, customer receipt issuer, and daily closeout ledger for small shops, cafes, pop-up booths, and solo freelancers accepting Pi on Mainnet. It matches incoming Pi Wallet transfers automatically using read-only Horizon polling, handles both memo-tagged and no-memo payments cleanly with exact integer stroop accounting, issues self-verifying HTML/JSON customer receipts, and closes out the day with a one-click Z-report and CSV export.
 
 - **Non-Custodial & Zero-Secret:** Uses only your public 56-character `G...` Pi receiving address via read-only Horizon queries (`https://api.mainnet.minepi.com`). Secret seeds (`S...`) and recovery passphrases are never requested and are blocked on both browser and server.
 - **Single-Counter / Solo-Operator Register:** Built for SoloHost Desktop and SoloHost Remote v0.6.4 single-device pairing, keeping all store records locally in SQLite.
 - **Zero External Dependencies:** Pure Node.js 22 built-in modules (`node:http`, `node:sqlite`, `node:crypto`, `node:test`) with zero npm packages and zero external font, CSS, or script CDNs.
+
+### 60-Second Verification Flow
+
+1. Open [https://cleartill-preview.onrender.com](https://cleartill-preview.onrender.com) (runs `PREVIEW_MODE=true` with read-only Pi Mainnet Horizon access and per-session isolated `sim_*` SQLite tables).
+2. Click **Fetch Latest Mainnet Payment & Receipt** in the **LIVE MAINNET (READ-ONLY)** lane to inspect live Pi Mainnet Horizon payments and generate a SHA-256 receipt.
+3. Run one-click scenarios in **SIMULATED CHECKOUT** (**Memo Paid**, **No-Memo Micro-Tag**, **Underpaid + Top-up**, **Duplicate Replay Blocked**, **Fake TxID Blocked**, **Spam/Dust Quarantined**) without touching live ledger tables.
+4. Open **Z-Report & Verify Receipt** to verify a receipt SHA-256 fingerprint offline in the browser via WebCrypto (`crypto.subtle.digest`) and inspect the closing Z-report.
 
 ---
 
