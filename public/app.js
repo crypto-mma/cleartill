@@ -9,6 +9,9 @@
     sep0007Enabled: false,
     keypadInput: '5.00',
     statusData: null,
+    defaultMerchantAddress: '',
+    defaultMerchantAddressShort: 'GBBWYZ...3DCEZW',
+    defaultQrSvg: '',
     orders: [],
     lastLiveMainnetPayments: []
   };
@@ -176,9 +179,10 @@
       navigator.clipboard.writeText(text).catch(() => {});
     }
     if (btnEl) {
-      const orig = btnEl.textContent;
-      btnEl.textContent = 'Copied';
-      setTimeout(() => { btnEl.textContent = orig; }, 1200);
+      const labelEl = btnEl.querySelector('span') || btnEl;
+      const orig = labelEl.textContent;
+      labelEl.textContent = 'Copied';
+      setTimeout(() => { labelEl.textContent = orig; }, 1200);
     }
   }
 
@@ -223,11 +227,14 @@
         setLane(state.lane);
       }
 
-      $('store-name-heading').textContent = data.settings.storeName || 'ClearTill Counter #1';
-      $('counter-lane-tag').textContent = state.previewMode ? 'SIM PREVIEW' : `PORT ${data.settings.hostPort}`;
-      $('mode-badge').textContent = state.previewMode
-        ? 'PREVIEW · LIVE + SIM'
-        : 'SOLOHOST POS';
+      $('store-name-heading').textContent = data.settings.storeName || 'Roastery Counter #1';
+      $('mode-badge').textContent = state.previewMode ? 'Terminal Active' : `Port ${data.settings.hostPort}`;
+
+      state.defaultMerchantAddress = data.settings.activeMerchantAddress || data.settings.merchantAddress || data.settings.demoMerchantAddress || '';
+      state.defaultMerchantAddressShort = data.settings.activeMerchantAddressShort || data.settings.merchantAddressShort || 'GBBWYZ...3DCEZW';
+      if (data.settings.defaultQrSvg) {
+        state.defaultQrSvg = data.settings.defaultQrSvg;
+      }
 
       // Horizon health indicator & Degraded Banner
       const h = data.horizon;
@@ -238,23 +245,27 @@
 
       if (h.degraded) {
         pill.className = 'pill pill-crimson';
-        dot.className = 'dot dot-crimson';
+        dot.className = 'dot dot-sm dot-crimson';
         pillText.textContent = 'HORIZON DEGRADED';
         $('degraded-reason').textContent = h.lastError || 'Horizon API unavailable.';
         $('degraded-meta').textContent = ` Last OK: ${h.lastSuccessUtc || 'never'} | Failures: ${h.consecutiveFailures} | Next retry: ${h.nextPollDelaySeconds}s`;
         banner.classList.remove('hidden');
       } else if (h.state === 'SYNCED' && h.lastSuccessUtc) {
-        pill.className = 'pill pill-emerald';
-        dot.className = 'dot dot-emerald';
-        pillText.textContent = `Mainnet Synced · UTC ${h.lastSuccessUtc.slice(11, 19)}`;
+        pill.className = 'pill pill-emerald-soft';
+        dot.className = 'dot dot-sm dot-emerald';
+        pillText.textContent = `Mainnet Synced · ${h.lastSuccessUtc.slice(11, 19)} UTC`;
         banner.classList.add('hidden');
       } else {
         pill.className = 'pill';
-        dot.className = 'dot dot-emerald';
+        dot.className = 'dot dot-sm dot-emerald';
         pillText.textContent = state.previewMode
-          ? 'Mainnet Ready (Read-Only)'
+          ? 'Mainnet Ready Read-Only'
           : (data.settings.merchantConfigured ? 'Horizon Polling Ready' : 'Configure G... Address');
         banner.classList.add('hidden');
+      }
+
+      if (!state.activeOrder) {
+        renderDraftSlip();
       }
 
       // Populate Counter Settings form if user hasn't edited it
@@ -310,23 +321,78 @@
     }
   }
 
+  function slipStatusStyle(status) {
+    switch (status) {
+      case 'PAID':
+      case 'OVERPAID':
+        return { pill: 'status-pill status-pill-verified', dot: 'dot dot-emerald' };
+      case 'PENDING':
+      case 'UNDERPAID':
+      case 'LATE_PAYMENT_REVIEW':
+        return { pill: 'status-pill status-pill-waiting', dot: 'dot dot-amber' };
+      default:
+        return { pill: 'status-pill status-pill-error', dot: 'dot dot-crimson' };
+    }
+  }
+
+  function formatDraftExactAmount(rawVal) {
+    const num = Number.parseFloat(rawVal);
+    const safe = Number.isFinite(num) && num >= 0.01 ? num : 0.01;
+    const micro = 0.0001;
+    const total = safe + micro;
+    return {
+      baseLabel: safe.toFixed(2),
+      exactLabel: total.toFixed(4)
+    };
+  }
+
+  function renderDraftSlip() {
+    const { baseLabel, exactLabel } = formatDraftExactAmount(state.keypadInput);
+    const note = ($('invoice-note')?.value || '').trim();
+
+    $('slip-order-memo').textContent = '#CT-READY';
+    const laneBadge = $('slip-lane-badge');
+    laneBadge.className = 'pill pill-square hidden';
+    laneBadge.textContent = 'READY';
+
+    $('slip-store-note').textContent = note ? `Customer Checkout Slip · ${note}` : 'Customer Checkout Slip';
+    $('slip-status-pill').className = 'status-pill status-pill-waiting';
+    $('slip-status-pill').querySelector('.dot').className = 'dot dot-amber';
+    $('slip-status-text').textContent = 'AWAITING PAYMENT AT COUNTER';
+
+    if (state.defaultQrSvg) {
+      $('qr-container').innerHTML = state.defaultQrSvg;
+    }
+    $('slip-address-short').textContent = state.defaultMerchantAddressShort || 'GBBWYZ...3DCEZW';
+    $('slip-exact-amount').textContent = `${exactLabel} Pi`;
+    $('slip-microtag-pill').textContent = '+0.0001 unique micro-tag';
+    $('slip-memo-tile').textContent = 'CT-READY';
+    $('slip-paid-meta').textContent = `Base ${baseLabel} Pi + 4-digit micro-tag (locked on Generate)`;
+    $('slip-receipt-bar').classList.add('hidden');
+  }
+
   function renderActiveSlip(order) {
     state.activeOrder = order;
-    if (!order) return;
+    if (!order) {
+      renderDraftSlip();
+      return;
+    }
 
     $('slip-order-memo').textContent = `#${order.orderMemo}`;
     const laneBadge = $('slip-lane-badge');
     if (order.lane === 'live') {
-      laneBadge.className = 'pill pill-emerald pill-square';
+      laneBadge.className = 'pill pill-emerald-soft pill-square';
       laneBadge.textContent = 'LIVE MAINNET';
     } else {
       laneBadge.className = 'pill pill-amber pill-square';
       laneBadge.textContent = 'SIMULATED';
     }
 
-    $('slip-store-note').textContent = `${order.storeName}${order.itemNote ? ` · ${order.itemNote}` : ''}`;
+    $('slip-store-note').textContent = order.itemNote
+      ? `Customer Checkout Slip · ${order.itemNote}`
+      : 'Customer Checkout Slip';
 
-    const sty = statusStyle(order.status);
+    const sty = slipStatusStyle(order.status);
     $('slip-status-pill').className = sty.pill;
     $('slip-status-pill').querySelector('.dot').className = sty.dot;
     if (order.status === 'PENDING') {
@@ -334,7 +400,8 @@
     } else if (order.status === 'UNDERPAID') {
       $('slip-status-text').textContent = `UNDERPAID · REMAINING ${order.remainingPi} Pi`;
     } else if (order.status === 'PAID') {
-      $('slip-status-text').textContent = 'VERIFIED ON-CHAIN · PAID';
+      const modeTag = order.matchMode === 'MODE_B_MICRO_TAG' ? ' (MODE B MICRO-TAG)' : (order.matchMode === 'MODE_A_MEMO' ? ' (MODE A MEMO)' : '');
+      $('slip-status-text').textContent = `VERIFIED ON-CHAIN · PAID${modeTag}`;
     } else if (order.status === 'OVERPAID') {
       $('slip-status-text').textContent = `OVERPAID · CHANGE DUE ${order.changeDuePi} Pi`;
     } else if (order.status === 'LATE_PAYMENT_REVIEW') {
@@ -347,7 +414,7 @@
     $('qr-container').innerHTML = state.sep0007Enabled ? order.sep0007QrSvg : order.qrSvg;
     $('slip-address-short').textContent = order.merchantAddressShort || order.merchantAddress;
 
-    $('slip-microtag-pill').textContent = `${order.microTagLabel} unique tag`;
+    $('slip-microtag-pill').textContent = `${order.microTagLabel} unique micro-tag`;
     $('slip-exact-amount').textContent = `${order.expectedAmountPi} Pi`;
     $('slip-memo-tile').textContent = order.orderMemo;
 
@@ -372,6 +439,10 @@
   function updateKeypadDisplay(val) {
     state.keypadInput = val;
     $('keypad-display').textContent = val || '0.00';
+    if (!state.activeOrder || state.activeOrder.status !== 'PENDING') {
+      state.activeOrder = null;
+      renderDraftSlip();
+    }
   }
 
   document.querySelectorAll('.keypad-btn').forEach((btn) => {
@@ -402,9 +473,14 @@
 
   document.querySelectorAll('.preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      updateKeypadDisplay(btn.getAttribute('data-amount') || '1.00');
       $('invoice-note').value = btn.getAttribute('data-note') || '';
+      state.activeOrder = null;
+      updateKeypadDisplay(btn.getAttribute('data-amount') || '1.00');
     });
+  });
+
+  $('invoice-note').addEventListener('input', () => {
+    if (!state.activeOrder) renderDraftSlip();
   });
 
   // --- Generate Checkout Card ---
@@ -441,17 +517,37 @@
 
   // --- Copy Buttons & SEP-0007 Toggle ---
   $('copy-amount-btn').addEventListener('click', () => {
-    if (state.activeOrder) copyText(state.activeOrder.expectedAmountPi, $('copy-amount-btn'));
+    const val = state.activeOrder
+      ? state.activeOrder.expectedAmountPi
+      : formatDraftExactAmount(state.keypadInput).exactLabel;
+    copyText(val, $('copy-amount-btn'));
   });
   $('copy-memo-btn').addEventListener('click', () => {
-    if (state.activeOrder) copyText(state.activeOrder.orderMemo, $('copy-memo-btn'));
+    const val = state.activeOrder ? state.activeOrder.orderMemo : 'CT-READY';
+    copyText(val, $('copy-memo-btn'));
   });
   $('copy-address-btn').addEventListener('click', () => {
-    if (state.activeOrder) copyText(state.activeOrder.merchantAddress, $('copy-address-btn'));
+    const val = state.activeOrder ? state.activeOrder.merchantAddress : state.defaultMerchantAddress;
+    copyText(val, $('copy-address-btn'));
   });
-  $('sep0007-toggle').addEventListener('change', (e) => {
+  $('sep0007-toggle').addEventListener('change', async (e) => {
     state.sep0007Enabled = Boolean(e.target.checked);
-    if (state.activeOrder) renderActiveSlip(state.activeOrder);
+    if (state.activeOrder) {
+      renderActiveSlip(state.activeOrder);
+      return;
+    }
+    if (state.sep0007Enabled && state.defaultMerchantAddress) {
+      const { exactLabel } = formatDraftExactAmount(state.keypadInput);
+      const uri = `web+stellar:pay?destination=${encodeURIComponent(state.defaultMerchantAddress)}&amount=${encodeURIComponent(exactLabel)}&memo=CT-READY&memo_type=MEMO_TEXT`;
+      try {
+        const res = await fetch(`/api/qr?text=${encodeURIComponent(uri)}`);
+        if (res.ok) $('qr-container').innerHTML = await res.text();
+      } catch {
+        // fallback to default QR
+      }
+    } else {
+      renderDraftSlip();
+    }
   });
 
   $('slip-verify-now-btn').addEventListener('click', () => {
@@ -479,11 +575,11 @@
         return;
       }
 
-      listEl.innerHTML = `<div style="font-size:11px;color:var(--emerald);font-weight:600;" class="mono">Fetched ${data.count} real Mainnet txs in ${data.latencyMs}ms</div>` +
+      listEl.innerHTML = `<div style="font-size:11px;color:var(--emerald-ink);font-weight:600;" class="mono">Fetched ${data.count} real Mainnet txs in ${data.latencyMs}ms</div>` +
         state.lastLiveMainnetPayments.map((p, idx) => {
           const flagHtml = p.quarantineFlag
             ? `<span class="pill pill-crimson pill-square">${escapeHtml(p.quarantineFlag)}</span>`
-            : `<span class="pill pill-emerald pill-square">CLEAN NATIVE</span>`;
+            : `<span class="pill pill-emerald-soft pill-square">CLEAN NATIVE</span>`;
           const memoLabel = p.memo ? `Memo: ${escapeHtml(p.memo.slice(0, 32))}` : 'memo_type: none';
           return `<div class="mainnet-item">
             <div class="mainnet-item-top">
@@ -535,7 +631,7 @@
       loadStatus();
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Fetch Latest Mainnet Payment & Receipt';
+      btn.textContent = 'Fetch Latest Mainnet Payment';
     }
   });
 
@@ -563,6 +659,8 @@
 
   $('reset-sim-btn').addEventListener('click', async () => {
     await apiFetch('/api/preview/reset', { method: 'POST' });
+    state.activeOrder = null;
+    renderDraftSlip();
     showAlert($('sim-feedback'), 'Simulated session tables cleared. Live ledger untouched.', 'amber');
     loadStatus();
     if (state.tab === 'orders') loadOrdersTab();
@@ -655,7 +753,7 @@
           <td class="num-right mono">
             ${escapeHtml(ord.paidAmountPi)} Pi
             ${ord.status === 'UNDERPAID' ? `<div style="font-size:11px;color:var(--amber-ink);">Rem ${escapeHtml(ord.remainingPi)}</div>` : ''}
-            ${ord.status === 'OVERPAID' ? `<div style="font-size:11px;color:var(--emerald);">Chg ${escapeHtml(ord.changeDuePi)}</div>` : ''}
+            ${ord.status === 'OVERPAID' ? `<div style="font-size:11px;color:var(--emerald-ink);">Chg ${escapeHtml(ord.changeDuePi)}</div>` : ''}
           </td>
           <td class="mono" style="font-size:12px;">
             ${ord.payments.length} tx${ord.payments.length === 1 ? '' : 's'}

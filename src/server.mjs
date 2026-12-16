@@ -232,12 +232,16 @@ function enrichOrderWithQr(order) {
     ...order,
     merchantAddressShort: shortAddress(order.merchantAddress),
     qrSvg: renderQrSvg(order.merchantAddress, {
-      pixelSize: 184,
+      pixelSize: 176,
+      fg: '#1a1c1b',
+      bg: '#ffffff',
       label: `Merchant Pi public address ${shortAddress(order.merchantAddress)}`
     }),
     sep0007Uri: sepUri,
     sep0007QrSvg: renderQrSvg(sepUri, {
-      pixelSize: 184,
+      pixelSize: 176,
+      fg: '#1a1c1b',
+      bg: '#ffffff',
       label: `Experimental SEP-0007 URI for ${order.orderMemo}`
     })
   };
@@ -452,13 +456,24 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
         const simUnmatched = database.prepare(`SELECT COUNT(*) AS cnt FROM sim_unmatched_events WHERE session_id = ? AND status = 'OPEN'`).get(sessionId).cnt;
         const simQuarantined = database.prepare(`SELECT COUNT(*) AS cnt FROM sim_quarantined_events WHERE session_id = ?`).get(sessionId).cnt;
 
+        const activeMerchantAddress = settings.merchantAddress || DEMO_MERCHANT_ADDRESS;
+        const activeMerchantAddressShort = shortAddress(activeMerchantAddress);
+
         return sendJson(res, 200, {
           version: config.version,
           utc: new Date().toISOString(),
           settings: {
             ...settings,
             merchantAddressShort: shortAddress(settings.merchantAddress || (config.previewMode ? DEMO_MERCHANT_ADDRESS : '')),
-            demoMerchantAddress: DEMO_MERCHANT_ADDRESS
+            demoMerchantAddress: DEMO_MERCHANT_ADDRESS,
+            activeMerchantAddress,
+            activeMerchantAddressShort,
+            defaultQrSvg: renderQrSvg(activeMerchantAddress, {
+              pixelSize: 176,
+              fg: '#1a1c1b',
+              bg: '#ffffff',
+              label: `Merchant Pi public address ${activeMerchantAddressShort}`
+            })
           },
           horizon: pollerHealth.snapshot(),
           counts: {
@@ -929,7 +944,7 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
         if (secretCheck.blocked) {
           return sendJson(res, 400, { ok: false, code: secretCheck.code, error: secretCheck.message });
         }
-        const svg = renderQrSvg(text, { pixelSize: 184 });
+        const svg = renderQrSvg(text, { pixelSize: 176, fg: '#1a1c1b', bg: '#ffffff' });
         return sendText(res, 200, 'image/svg+xml; charset=utf-8', svg);
       }
 
