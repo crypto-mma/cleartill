@@ -47,7 +47,13 @@ jobs:
             version="${INPUT_TAG:-v1.0.0}"
           fi
           revision="$(git rev-parse HEAD)"
+          # Only a tag push moves :latest; a manual re-publish of an older tag does not.
+          tags="${IMAGE}:${version}"
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            tags="${tags},${IMAGE}:latest"
+          fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
           echo "revision=${revision}" >> "$GITHUB_OUTPUT"
           echo "Publishing ${IMAGE}:${version} from ${revision}"
 
@@ -71,7 +77,7 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
           labels: |
             org.opencontainers.image.title=ClearTill
             org.opencontainers.image.description=Local-privacy Pi Mainnet merchant & freelancer POS with deterministic dual payment matching and self-verifying receipts for Pi Desktop SoloHost.
