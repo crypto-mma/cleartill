@@ -1114,6 +1114,24 @@ details.panel-details > summary::-webkit-details-marker {
   display: none;
 }
 
+.summary-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.summary-chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 180ms ease;
+}
+
+details.panel-details[open] > summary .summary-chevron {
+  transform: rotate(180deg);
+}
+
 .summary-meta {
   font-size: 12px;
   font-weight: 500;
@@ -1375,6 +1393,9 @@ table.ledger-table td {
 }
 
 @media (max-width: 960px) {
+  .slip-card {
+    scroll-margin-top: 112px;
+  }
   .topbar-inner {
     height: 56px;
     padding: 0 16px;
@@ -1479,6 +1500,27 @@ table.ledger-table td {
   .dock-btn {
     width: 100%;
     min-height: 44px;
+  }
+  .copy-mini-btn,
+  .inline-copy-link {
+    min-height: 44px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .inline-copy-link {
+    display: inline-flex;
+    align-items: center;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .address-pill-bar {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .tile-helper,
+  .pos-store-sub,
+  .notice-bar span {
+    text-wrap: pretty;
   }
   .form-grid {
     grid-template-columns: minmax(0, 1fr);

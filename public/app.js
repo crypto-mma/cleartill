@@ -358,7 +358,7 @@
     $('slip-store-note').textContent = note ? `Customer Checkout Slip · ${note}` : 'Customer Checkout Slip';
     $('slip-status-pill').className = 'status-pill status-pill-waiting';
     $('slip-status-pill').querySelector('.dot').className = 'dot dot-amber';
-    $('slip-status-text').textContent = 'AWAITING PAYMENT AT COUNTER';
+    $('slip-status-text').textContent = 'READY AT COUNTER';
 
     if (state.defaultQrSvg) {
       $('qr-container').innerHTML = state.defaultQrSvg;
@@ -396,7 +396,7 @@
     $('slip-status-pill').className = sty.pill;
     $('slip-status-pill').querySelector('.dot').className = sty.dot;
     if (order.status === 'PENDING') {
-      $('slip-status-text').textContent = `AWAITING PAYMENT · ${formatCountdown(order.expiresAtMs)}`;
+      $('slip-status-text').textContent = `AWAITING PAYMENT AT COUNTER · ${formatCountdown(order.expiresAtMs)}`;
     } else if (order.status === 'UNDERPAID') {
       $('slip-status-text').textContent = `UNDERPAID · REMAINING ${order.remainingPi} Pi`;
     } else if (order.status === 'PAID') {
@@ -483,6 +483,13 @@
     if (!state.activeOrder) renderDraftSlip();
   });
 
+  // On narrow viewports the slip sits above the keypad, so bring it back into view.
+  function scrollSlipIntoViewOnMobile() {
+    if (!window.matchMedia('(max-width: 960px)').matches) return;
+    const slip = document.querySelector('.slip-card');
+    if (slip) slip.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   // --- Generate Checkout Card ---
   $('generate-checkout-btn').addEventListener('click', async () => {
     const feedback = $('create-order-feedback');
@@ -504,6 +511,7 @@
         body: JSON.stringify({ lane: targetLane, amountPi, itemNote })
       });
       renderActiveSlip(res.order);
+      scrollSlipIntoViewOnMobile();
       showAlert(
         feedback,
         `Created ${targetLane === 'sim' ? 'Simulated' : 'Live'} order #${res.order.orderMemo} for ${res.order.expectedAmountPi} Pi.`,
@@ -1089,7 +1097,7 @@
   // Countdown tick for active pending order
   setInterval(() => {
     if (state.activeOrder && state.activeOrder.status === 'PENDING') {
-      $('slip-status-text').textContent = `AWAITING PAYMENT · ${formatCountdown(state.activeOrder.expiresAtMs)}`;
+      $('slip-status-text').textContent = `AWAITING PAYMENT AT COUNTER · ${formatCountdown(state.activeOrder.expiresAtMs)}`;
     }
   }, 1000);
 
