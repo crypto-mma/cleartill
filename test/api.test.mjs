@@ -470,3 +470,81 @@ test('API: P0-2 poll 2nd pass 0 DUPLICATE_REPLAY, P0-3 malformed Host safety, P0
     await app.close();
   }
 });
+
+test('UI shell: self-hosted woff2 fonts, font-src CSP, zero external CDN references', async () => {
+  const { app, baseUrl } = await startTestServer({ previewMode: true });
+  try {
+    const pageRes = await fetch(`${baseUrl}/`);
+    assert.equal(pageRes.status, 200);
+    assert.ok((pageRes.headers.get('content-security-policy') || '').includes("font-src 'self'"));
+    const html = await pageRes.text();
+    const css = await (await fetch(`${baseUrl}/styles.css`)).text();
+    const js = await (await fetch(`${baseUrl}/app.js`)).text();
+
+    // The only absolute URL allowed in the shell is the SVG XML namespace.
+    for (const source of [html, css, js]) {
+      const urls = source.match(/https?:\/\/[^\s"')]+/g) || [];
+      assert.deepEqual(urls.filter((u) => !u.startsWith('http://www.w3.org/2000/svg')), []);
+    }
+
+    const fontUrls = [...css.matchAll(/url\((['"]?)(\/fonts\/[^'")]+\.woff2)\1\)/g)].map((m) => m[2]);
+    assert.ok(fontUrls.length >= 2, 'styles.css declares self-hosted woff2 fonts');
+    for (const fontUrl of new Set(fontUrls)) {
+      const fontRes = await fetch(`${baseUrl}${fontUrl}`);
+      assert.equal(fontRes.status, 200, fontUrl);
+      assert.equal(fontRes.headers.get('content-type'), 'font/woff2');
+      const bytes = Buffer.from(await fontRes.arrayBuffer());
+      assert.equal(bytes.subarray(0, 4).toString('latin1'), 'wOF2', fontUrl);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('API: sim-lane test payments drive an open order through Partly paid to Paid', async () => {
+  const { app, baseUrl } = await startTestServer({ previewMode: true });
+  try {
+    const first = await fetch(`${baseUrl}/api/status`);
+    await first.json();
+    const cookie = first.headers.get('set-cookie').split(';')[0];
+    const post = (url, body) => fetch(`${baseUrl}${url}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(body)
+    });
+
+    const created = await (await post('/api/orders', { lane: 'sim', amountPi: '4.50', itemNote: 'Flat White' })).json();
+    const orderId = created.order.id;
+    assert.equal(created.order.status, 'PENDING');
+
+    const badMode = await post(`/api/preview/orders/${orderId}/simulate-payment`, { mode: 'teleport' });
+    assert.equal(badMode.status, 400);
+
+    const partial = await (await post(`/api/preview/orders/${orderId}/simulate-payment`, { mode: 'partial' })).json();
+    assert.equal(partial.order.status, 'UNDERPAID');
+    assert.ok(BigInt(partial.order.remainingStroops) > 0n);
+    assert.ok(partial.order.qrSvg.startsWith('<svg'));
+
+    const noMemoAfterPartial = await post(`/api/preview/orders/${orderId}/simulate-payment`, { mode: 'no-memo' });
+    assert.equal(noMemoAfterPartial.status, 409);
+
+    const topUp = await (await post(`/api/preview/orders/${orderId}/simulate-payment`, { mode: 'memo' })).json();
+    assert.equal(topUp.order.status, 'PAID');
+    assert.equal(topUp.order.remainingStroops, '0');
+    assert.equal(verifyReceiptBundle(topUp.order.receiptBundle).valid, true);
+
+    const again = await post(`/api/preview/orders/${orderId}/simulate-payment`, { mode: 'memo' });
+    assert.equal(again.status, 409);
+
+    const second = await (await post('/api/orders', { lane: 'sim', amountPi: '2.25', itemNote: 'Filter Coffee' })).json();
+    const noMemo = await (await post(`/api/preview/orders/${second.order.id}/simulate-payment`, { mode: 'no-memo' })).json();
+    assert.equal(noMemo.order.status, 'PAID');
+    assert.equal(noMemo.order.matchMode, 'MODE_B_MICRO_TAG');
+
+    // Live ledger stays untouched by sim-lane test payments
+    const liveOrders = await (await fetch(`${baseUrl}/api/orders?lane=live`, { headers: { Cookie: cookie } })).json();
+    assert.equal(liveOrders.orders.length, 0);
+  } finally {
+    await app.close();
+  }
+});

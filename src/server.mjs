@@ -29,7 +29,7 @@ import {
   recordOrderRefundNote,
   resolveUnmatchedEvent
 } from './matcher.mjs';
-import { ensurePreviewSession, runSimulatedScenario } from './preview.mjs';
+import { ensurePreviewSession, runSimulatedScenario, simulateOrderPayment } from './preview.mjs';
 import { buildSep0007Uri, renderQrSvg } from './qr.mjs';
 import {
   buildReceiptBundle,
@@ -55,6 +55,7 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.svg': 'image/svg+xml; charset=utf-8',
+  '.woff2': 'font/woff2',
   '.json': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8'
 };
@@ -64,6 +65,7 @@ const BASE_CSP_DIRECTIVES = [
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self'",
   "img-src 'self' data:",
+  "font-src 'self'",
   "connect-src 'self'"
 ];
 
@@ -928,6 +930,13 @@ export function createApp({ config = loadConfig(), db = null, horizon = null } =
           result.order = enrichOrderWithQr(result.order);
         }
         return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      const simPayMatch = pathname.match(/^\/api\/preview\/orders\/([a-zA-Z0-9_-]+)\/simulate-payment$/);
+      if (method === 'POST' && simPayMatch) {
+        const body = await readJsonBody(req);
+        const simulated = simulateOrderPayment(database, { sessionId, orderId: simPayMatch[1], mode: String(body.mode || '') });
+        return sendJson(res, 200, { ok: true, ...simulated, order: enrichOrderWithQr(simulated.order) });
       }
 
       if (method === 'POST' && pathname === '/api/preview/reset') {

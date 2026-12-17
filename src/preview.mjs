@@ -63,7 +63,7 @@ export function runSimulatedScenario(db, { sessionId, scenario, merchantAddress,
         lane: 'sim',
         sessionId,
         baseAmountPi: '5.00',
-        itemNote: 'Espresso + Beans (Sim Mode A)',
+        itemNote: 'Espresso + Beans',
         merchantAddress: merchant,
         storeName: store,
         nowMs
@@ -101,7 +101,7 @@ export function runSimulatedScenario(db, { sessionId, scenario, merchantAddress,
         lane: 'sim',
         sessionId,
         baseAmountPi: '2.25',
-        itemNote: 'Filter Coffee (Sim Mode B No-Memo)',
+        itemNote: 'Filter Coffee',
         merchantAddress: merchant,
         storeName: store,
         nowMs
@@ -139,7 +139,7 @@ export function runSimulatedScenario(db, { sessionId, scenario, merchantAddress,
         lane: 'sim',
         sessionId,
         baseAmountPi: '10.00',
-        itemNote: 'Design Consultation (Sim Split Top-Up)',
+        itemNote: 'Design Consultation',
         merchantAddress: merchant,
         storeName: store,
         nowMs
@@ -229,7 +229,7 @@ export function runSimulatedScenario(db, { sessionId, scenario, merchantAddress,
         lane: 'sim',
         sessionId,
         baseAmountPi: '3.50',
-        itemNote: 'Replay Target Order (Must Stay PENDING)',
+        itemNote: 'Replay Target Order',
         merchantAddress: merchant,
         storeName: store,
         nowMs: createdAtMs + 1000
@@ -328,4 +328,56 @@ export function runSimulatedScenario(db, { sessionId, scenario, merchantAddress,
       throw err;
     }
   }
+}
+
+const SIM_PAYMENT_MODES = {
+  // Customer types the memo and sends whatever is still due.
+  memo: (order) => ({ amountStroops: BigInt(order.remainingStroops), memoType: 'text', memo: order.orderMemo }),
+  // Customer skips the memo and sends the exact tagged amount.
+  'no-memo': (order) => ({ amountStroops: BigInt(order.expectedAmountStroops), memoType: 'none', memo: '' }),
+  // Customer sends about half of what is due, with the memo, leaving the order partly paid.
+  partial: (order) => {
+    const half = (BigInt(order.remainingStroops) / 2n / 1000n) * 1000n;
+    return { amountStroops: half > 0n ? half : 1n, memoType: 'text', memo: order.orderMemo };
+  }
+};
+
+export function simulateOrderPayment(db, { sessionId, orderId, mode, nowMs = Date.now() }) {
+  const buildPayment = SIM_PAYMENT_MODES[mode];
+  if (!buildPayment) {
+    const err = new Error(`Unknown simulated payment mode: ${mode}`);
+    err.statusCode = 400;
+    throw err;
+  }
+  const order = getOrderWithPayments(db, { lane: 'sim', sessionId, orderId });
+  if (!order) {
+    const err = new Error('Simulated order not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (order.status !== 'PENDING' && order.status !== 'UNDERPAID') {
+    const err = new Error(`Order ${order.orderMemo} is ${order.status} and no longer takes payments`);
+    err.statusCode = 409;
+    throw err;
+  }
+  if (mode === 'no-memo' && order.status !== 'PENDING') {
+    const err = new Error('A no-memo payment must carry the full tagged amount, so it only applies before any partial payment');
+    err.statusCode = 409;
+    throw err;
+  }
+  const result = reconcilePayment(db, {
+    lane: 'sim',
+    sessionId,
+    payment: {
+      txHash: randomTxHash(),
+      opId: randomOpId(),
+      fromAddress: 'GCUSTOMERCOUNTER5555555555555555555555555555555555555555',
+      toAddress: order.merchantAddress,
+      ...buildPayment(order),
+      createdAtUtc: new Date(nowMs).toISOString(),
+      createdAtMs: nowMs
+    },
+    nowMs
+  });
+  return { mode, result, order: getOrderWithPayments(db, { lane: 'sim', sessionId, orderId }) };
 }

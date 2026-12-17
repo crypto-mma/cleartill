@@ -10,14 +10,14 @@ ClearTill is a self-hosted point-of-sale register, customer receipt issuer, and 
 
 - **Non-Custodial & Zero-Secret:** Uses only your public 56-character `G...` Pi receiving address via read-only Horizon queries (`https://api.mainnet.minepi.com`). Secret seeds (`S...`) and recovery passphrases are never requested and are blocked on both browser and server.
 - **Single-Counter / Solo-Operator Register:** Built for SoloHost Desktop and SoloHost Remote v0.6.4 single-device pairing, keeping all store records locally in SQLite.
-- **Zero External Dependencies:** Pure Node.js 22 built-in modules (`node:http`, `node:sqlite`, `node:crypto`, `node:test`) with zero npm packages and zero external font, CSS, or script CDNs.
+- **Zero External Dependencies:** Pure Node.js 22 built-in modules (`node:http`, `node:sqlite`, `node:crypto`, `node:test`) with zero npm packages, self-hosted WOFF2 fonts, inline SVG icons, and zero external font, CSS, or script CDNs.
 
 ### 60-Second Verification Flow
 
 1. Open [https://cleartill-preview.onrender.com](https://cleartill-preview.onrender.com) (runs `PREVIEW_MODE=true` with read-only Pi Mainnet Horizon access and per-session isolated `sim_*` SQLite tables).
-2. Click **Fetch Latest Mainnet Payment & Receipt** in the **LIVE MAINNET (READ-ONLY)** lane to inspect live Pi Mainnet Horizon payments and generate a SHA-256 receipt.
-3. Run one-click scenarios in **SIMULATED CHECKOUT** (**Memo Paid**, **No-Memo Micro-Tag**, **Underpaid + Top-up**, **Duplicate Replay Blocked**, **Fake TxID Blocked**, **Spam/Dust Quarantined**) without touching live ledger tables.
-4. Open **Z-Report & Verify Receipt** to verify a receipt SHA-256 fingerprint offline in the browser via WebCrypto (`crypto.subtle.digest`) and inspect the closing Z-report.
+2. On **Charge**, expand **Try a test payment** and click **Load live Mainnet sample** (or open **Receipts** and click **Load live Mainnet sample**) to inspect a live Pi Mainnet Horizon payment and render its SHA-256 **Verified on Pi Mainnet** receipt.
+3. Run one-click scenarios under **Try a test payment** (**Memo match, paid**, **No-memo match, paid**, **Split top-up**, **Replay blocked**, **Fake TxID blocked**, **Spam and dust kept out**), or tap **Charge** on the keypad to open **Pay QR** and step a simulated order from `Waiting` through `Partly paid` to `Paid` without touching live ledger tables.
+4. Open **Receipts** to verify a receipt SHA-256 fingerprint offline in the browser via WebCrypto (`crypto.subtle.digest`) and run **Tamper 1 byte test**, then open **Close out** to inspect the closing Z-report, quarantined payments, and **Export CSV**.
 
 ---
 
@@ -50,7 +50,7 @@ ClearTill stays focused on those four counter jobs: create a slip with a unique 
 [3. Read-Only Pi Mainnet Horizon Sync]
    Polls /accounts/{G...}/payments?order=desc&limit=50 + cached /transactions/{hash}
    Filters: type==="payment" && asset_type==="native" && to===G... && transaction_successful
-   Outage guard: HTTP 429/5xx/network errors show HORIZON_DEGRADED banner + exp backoff
+   Outage guard: HTTP 429/5xx/network errors show "Pi Mainnet sync is paused" banner + exp backoff
    Matches incoming payments BEFORE expiring stale orders so outage recoveries settle cleanly
         |
         v
@@ -66,8 +66,8 @@ ClearTill stays focused on those four counter jobs: create a slip with a unique 
         v
 [5. Customer Receipts & End-of-Day Z-Report]
    - Canonical sorted-key JSON + SHA-256 fingerprint + standalone printable HTML Receipt Card
-   - Browser Verify Receipt tab checks SHA-256 via WebCrypto (crypto.subtle.digest) with 0 requests
-   - Daily Closing Z-Report & CSV export with strict LIVE vs SIMULATED table separation
+   - Browser Receipts tab checks SHA-256 via WebCrypto (crypto.subtle.digest) with 0 requests
+   - Close out daily Z-Report & CSV export with strict LIVE vs SIMULATED table separation
 ```
 
 ---
@@ -76,10 +76,10 @@ ClearTill stays focused on those four counter jobs: create a slip with a unique 
 
 | # | Official Judgment Criterion | Verified Implementation Evidence |
 |---|---|---|
-| 1 | **Alignment with Mainnet Listing Guidelines & SoloHost** | Pinned image `ghcr.io/crypto-mma/cleartill:v1.0.0`, `pi.ui.primary: "true"`, port `18430`, named volume `cleartill_data:/data`, zero colons in defaults, `/healthz` healthcheck in [`solohost/docker-compose.yml`](solohost/docker-compose.yml#L1-L30); quoted string defaults and schema-validated fields in [`solohost/config_options.yml`](solohost/config_options.yml#L1-L47); mode-split CSP (omitting `frame-ancestors` in SoloHost mode and setting `frame-ancestors 'self'` in Preview Mode, without `X-Frame-Options: DENY`) in [`src/server.mjs`](src/server.mjs#L62-L75); local styling in [`public/styles.css`](public/styles.css#L1-L31); MIT [`LICENSE`](LICENSE), [`PRIVACY.md`](PRIVACY.md), [`TERMS.md`](TERMS.md), and live `/privacy` & `/terms` routes. |
-| 2 | **Pi utility and alignment with ecosystem needs** | Solves everyday Pi Mainnet counter checkout friction (no-memo transfers, split top-ups, late arrivals, receipt disputes, dust/spam clutter) via the dual matcher in [`src/matcher.mjs`](src/matcher.mjs#L407-L731), Pi Wallet raw `G...` SVG QR in [`src/qr.mjs`](src/qr.mjs#L380-L464), and direct Pi Wallet guidance in [`public/index.html`](public/index.html#L213-L218). |
-| 3 | **Technical completeness and innovation** | Exact integer BigInt stroop math with 400 validation and supply cap in [`src/stroops.mjs`](src/stroops.mjs#L19-L91); StrKey CRC16-XMODEM & field-aware Zero-Secret Guard in [`src/strkey.mjs`](src/strkey.mjs#L77-L187); physically separated live vs `sim_*` SQLite tables with `UNIQUE(tx_hash, op_id)` in [`src/db.mjs`](src/db.mjs#L1-L184); Horizon outage guard with exponential backoff in [`src/horizon.mjs`](src/horizon.mjs#L188-L242); safe server-reconstructed receipt links & SHA-256 receipts in [`src/receipt.mjs`](src/receipt.mjs#L34-L134); zero-request WebCrypto receipt verifier in [`public/app.js`](public/app.js#L987-L1052). |
-| 4 | **UI/UX, accessibility, and ease of navigation** | High-contrast warm monochrome tactile POS (`#F4F4F2` canvas / `#FFFFFF` cards / `#1A1C1B` ink / `#1A1B21` primary CTA / `#FFDCC3` waiting & micro-tag badge / `#95F8A7` verified badge), 3 focused tabs (Counter & Checkout, Orders & Ledger Queue, Z-Report & Verify Receipt), responsive 1440px desktop & 390px SoloHost Remote mobile layout with 44px-52px touch targets and immediate first-paint ISO QR in [`public/index.html`](public/index.html) and [`public/styles.css`](public/styles.css), plus first-60-second zero-login preview in [`src/preview.mjs`](src/preview.mjs#L27-L331). |
+| 1 | **Alignment with Mainnet Listing Guidelines & SoloHost** | Pinned image `ghcr.io/crypto-mma/cleartill:v1.0.0`, `pi.ui.primary: "true"`, port `18430`, named volume `cleartill_data:/data`, zero colons in defaults, `/healthz` healthcheck in [`solohost/docker-compose.yml`](solohost/docker-compose.yml#L1-L30); quoted string defaults and schema-validated fields in [`solohost/config_options.yml`](solohost/config_options.yml#L1-L47); mode-split CSP (`font-src 'self'`, omitting `frame-ancestors` in SoloHost mode and setting `frame-ancestors 'self'` in Preview Mode, without `X-Frame-Options: DENY`) in [`src/server.mjs`](src/server.mjs#L63-L77); self-hosted WOFF2 fonts and local tokens in [`public/styles.css`](public/styles.css#L1-L36); MIT [`LICENSE`](LICENSE), [`PRIVACY.md`](PRIVACY.md), [`TERMS.md`](TERMS.md), and live `/privacy` & `/terms` routes. |
+| 2 | **Pi utility and alignment with ecosystem needs** | Solves everyday Pi Mainnet counter checkout friction (no-memo transfers, split top-ups, late arrivals, receipt disputes, dust/spam clutter) via the dual matcher in [`src/matcher.mjs`](src/matcher.mjs#L407-L731), Pi Wallet raw `G...` SVG QR in [`src/qr.mjs`](src/qr.mjs#L380-L464), and direct Pi Wallet guidance in [`public/index.html`](public/index.html#L274). |
+| 3 | **Technical completeness and innovation** | Exact integer BigInt stroop math with 400 validation and supply cap in [`src/stroops.mjs`](src/stroops.mjs#L19-L91); StrKey CRC16-XMODEM & field-aware Zero-Secret Guard in [`src/strkey.mjs`](src/strkey.mjs#L77-L187); physically separated live vs `sim_*` SQLite tables with `UNIQUE(tx_hash, op_id)` in [`src/db.mjs`](src/db.mjs#L1-L184); Horizon outage guard with exponential backoff in [`src/horizon.mjs`](src/horizon.mjs#L188-L242); safe server-reconstructed receipt links & SHA-256 receipts in [`src/receipt.mjs`](src/receipt.mjs#L34-L134); zero-request WebCrypto receipt verifier and 1-byte tamper test in [`public/app.js`](public/app.js#L93-L102) and [`public/app.js`](public/app.js#L904-L1114). |
+| 4 | **UI/UX, accessibility, and ease of navigation** | High-contrast "White Receipt, Quiet Counter" POS (`#F2F4F6` canvas / `#FFFFFF` cards & zigzag receipts / `#191B1F` ink / `#1A1B21` primary CTA / `#9A5208` on `#FFF3E3` waiting & micro-tag / `#0B7A45` on `#E7F6EE` verified / `#C7362C` on `#FDECEA` alert), 4 focused tabs (`Charge`, `Orders`, `Receipts`, `Close out`) plus dedicated `Pay QR` checkout slip, inline SVG icons, self-hosted Pretendard Variable & JetBrains Mono fonts, responsive 1440px desktop & 390px SoloHost Remote mobile layout with 44px-56px touch targets and first-paint ISO QR preview in [`public/index.html`](public/index.html) and [`public/styles.css`](public/styles.css), plus first-60-second zero-login preview in [`src/preview.mjs`](src/preview.mjs#L27-L383). |
 | 5 | **Long-term utility on the Pi Mainnet blockchain** | Persistent SQLite ledger on Docker named volume (`cleartill_data:/data`), 1:N split top-up tracking, `+5m` late payment confirmation/refund workflow, manual unmatched linking, and quarantine false-positive recovery in [`src/matcher.mjs`](src/matcher.mjs#L733-L998), plus validated daily closing Z-reports and CSV exports in [`src/zreport.mjs`](src/zreport.mjs#L40-L232). |
 | 6 | **Uniqueness and distinctive use cases** | Purpose-built local-first Pi merchant register combining dual memo/micro-tag matching for no-memo wallets, manual exception recovery, offline browser WebCrypto receipt verification, and clean daily closeout accounting. |
 
@@ -129,5 +129,15 @@ Note on census variability: Mainnet memo adoption, exchange batch transfers, and
 
 1. **SoloHost Remote v0.6.4 Single-Device Pairing:** SoloHost Remote pairs one mobile device at a time; ClearTill is built as a **Single-Counter / Solo-Operator Register**, not a multi-cashier cloud franchise POS.
 2. **Direct Pi Wallet Payments Only:** Customers should send directly from Pi Wallet rather than centralized exchange (CEX) withdrawals, because exchange withdrawal fees alter the exact stroop amount required for Mode B micro-tag matching.
-3. **Public Horizon API Dependency:** Automatic payment detection depends on reachability to the configured Pi Mainnet Horizon endpoint (`https://api.mainnet.minepi.com` by default). During rate-limiting or outages, ClearTill displays a `HORIZON DEGRADED` banner with exponential backoff, never fabricates payment approval, and recovers on-time payments automatically once polling resumes.
+3. **Public Horizon API Dependency:** Automatic payment detection depends on reachability to the configured Pi Mainnet Horizon endpoint (`https://api.mainnet.minepi.com` by default). During rate-limiting or outages, ClearTill displays a "Pi Mainnet sync is paused" banner with a **Retry sync now** action and exponential backoff, never fabricates payment approval, and recovers on-time payments automatically once polling resumes.
 4. **99-Slot Micro-Tag Window per Identical Base Amount:** Within a single active + 30-minute cooldown window, up to 99 concurrent orders can share the exact same base Pi price (`+0.0001` to `+0.0099 Pi`). Beyond 99 identical concurrent base prices in 30 minutes, the cashier adjusts the base price slightly or waits for expired cooldown slots to release automatically.
+
+---
+
+## Fonts & Licenses
+
+- **ClearTill source code:** MIT License ([`LICENSE`](LICENSE)).
+- **Self-hosted UI & monospace fonts (zero external CDNs):**
+  - **Pretendard Variable** (Latin & UI subsets in `public/fonts/PretendardVariable.subset.*.woff2`): Copyright (c) 2021, Kil Hyung-jin, licensed under the SIL Open Font License 1.1 ([`public/fonts/OFL-Pretendard.txt`](public/fonts/OFL-Pretendard.txt)).
+  - **JetBrains Mono** (Latin variable WOFF2 in `public/fonts/JetBrainsMono-Latin.var.woff2`): Copyright 2020 The JetBrains Mono Project Authors, licensed under the SIL Open Font License 1.1 ([`public/fonts/OFL-JetBrainsMono.txt`](public/fonts/OFL-JetBrainsMono.txt)).
+- **Icons:** Inline SVG symbol sprite bundled in [`public/index.html`](public/index.html#L12-L51).
